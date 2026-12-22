@@ -4,7 +4,7 @@ Order dispatch and live delivery tracking API for a single-city food delivery se
 
 ## Run locally
 
-Requirements: Docker Desktop with Compose.
+Requirements: Python 3.12 and Docker Desktop with Compose. On Apple Silicon, Docker Desktop runs the Compose services in its Linux/arm64 VM.
 
 ```sh
 cp .env.example .env
@@ -13,9 +13,13 @@ docker compose up --build
 
 The API is at `http://localhost:8000`; interactive OpenAPI is at [`/docs`](http://localhost:8000/docs). Compose enables the evaluator actor hook and sets the required webhook secret from `.env.example`. Change `JWT_SECRET` before exposing a deployment. For an existing database, schema updates run with `alembic upgrade head` before API startup. To stop: `docker compose down`; persisted local data stays in named volumes. Use `docker compose down -v` only when you intend to erase local data.
 
+For local Python development, create `.venv` with Python 3.12, activate it, then run `python -m pip install -e '.[dev]'`. The Compose API and worker override database/Redis hostnames to `postgres` and `redis`; host-run Python uses the localhost URLs from `.env.example`.
+
+Run the Phase 1 black-box checks against the running Compose stack with `source .venv/bin/activate && pytest tests/test_phase1_runtime.py -v`. These checks require the evaluation hook to be enabled in `.env`.
+
 ### Test actors and login tokens
 
-The challenge actor hook returns a JWT for each generated actor and is controlled by `EVAL_ACTORS_ENABLED` (set to `true` for evaluation). Example:
+The challenge actor hook returns a JWT for each generated actor and is controlled by `ENABLE_EVAL_HOOKS` (set to `true` for evaluation; disabled by default in application configuration). Example:
 
 ```sh
 curl -X POST http://localhost:8000/api/eval/actors \
@@ -57,7 +61,7 @@ All error responses use `{"error":{"code":"...","message":"...","details":...}}`
 - Implemented: JWT bearer auth and customer/restaurant/rider/admin role checks; request validation; legal order state transitions; idempotent order creation; signed and replay-safe payment events; latest-location storage and Redis GEO radius queries; offline exclusion after 60 seconds; queued dispatch with 30-second expiring offers; capacity checks serialized on the rider row; SSE tracking with ETA; grounded customer support and ops delay classification; OpenAPI docs.
 - Deployment: Docker Compose provides PostgreSQL, Redis, API, and an independent dispatch worker. Alembic owns schema versioning.
 - Simulator: `python scripts/simulate.py` creates 200 paid orders, 100 riders and sends moving rider pings. It is a load/demo harness, not a benchmark report.
-- Challenge hook: `POST /api/eval/actors` must be enabled with `EVAL_ACTORS_ENABLED=true` in the challenge deployment.
+- Challenge hook: `POST /api/eval/actors` must be enabled with `ENABLE_EVAL_HOOKS=true` in the challenge deployment.
 
 ### Verification log
 
@@ -70,7 +74,7 @@ AI assistance was used to draft the service structure, API implementation, docs,
 
 ## Deployment notes
 
-Deploy the `api` and `dispatch-worker` commands as separate long-running processes using the same image, with managed PostgreSQL and Redis. Set environment variables from `.env.example`; keep `JWT_SECRET` private and set `WEBHOOK_SECRET` to the evaluator's `REDACTED_EVALUATOR_WEBHOOK_SECRET` for challenge verification. Run migrations once as a release step. Use HTTPS at the ingress, configure proxy buffering off for SSE, and scale API replicas independently. Keep the dispatch worker consumer group shared. Redis GEO contains latest rider positions; PostgreSQL keeps one latest ping per rider, not a 5-second history table.
+Deploy the `api` and `dispatch-worker` commands as separate long-running processes using the same image, with managed PostgreSQL and Redis. Set environment variables from `.env.example`; keep `JWT_SECRET` private and set `WEBHOOK_SECRET` to the exact value supplied in the assessment instructions for challenge verification. Run migrations once as a release step. Use HTTPS at the ingress, configure proxy buffering off for SSE, and scale API replicas independently. Keep the dispatch worker consumer group shared. Redis GEO contains latest rider positions; PostgreSQL keeps one latest ping per rider, not a 5-second history table.
 
 ## Repository checklist
 

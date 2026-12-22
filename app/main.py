@@ -102,7 +102,7 @@ def health():
 
 @app.post("/api/eval/actors")
 def eval_actors(body: EvalActors, db: Annotated[Session, Depends(get_db)]):
-    if not settings.eval_actors_enabled:
+    if not settings.enable_eval_hooks:
         raise HTTPException(404, "Not found")
     output = {"riders": [], "restaurants": [], "customers": []}
     for role, count in ((Role.rider, body.riders), (Role.restaurant, body.restaurants),

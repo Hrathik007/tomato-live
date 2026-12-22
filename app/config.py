@@ -1,3 +1,4 @@
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -8,8 +9,9 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
     jwt_secret: str = "dev-only-change-this-secret"
     jwt_expire_minutes: int = 10080
-    webhook_secret: str = "REDACTED_EVALUATOR_WEBHOOK_SECRET"
-    eval_actors_enabled: bool = False
+    webhook_secret: str = "replace-with-a-private-webhook-secret"
+    enable_eval_hooks: bool = Field(default=False, validation_alias=AliasChoices(
+        "ENABLE_EVAL_HOOKS", "EVAL_ACTORS_ENABLED"))
     dispatch_radius_km: float = 8.0
     offer_ttl_seconds: int = 30
     location_offline_seconds: int = 60

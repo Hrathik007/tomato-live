@@ -10,7 +10,7 @@ import time
 import httpx
 
 BASE = os.getenv("BASE_URL", "http://localhost:8000")
-SECRET = os.getenv("WEBHOOK_SECRET", "REDACTED_EVALUATOR_WEBHOOK_SECRET")
+SECRET = os.getenv("WEBHOOK_SECRET", "replace-with-a-private-webhook-secret")
 CENTER = {"lat": 12.9716, "lng": 77.5946}
 
 

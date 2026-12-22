@@ -4,6 +4,9 @@ services:
     command: sh -c "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"
     ports: ["8000:8000"]
     env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://tomato:REPLACE_DATABASE_PASSWORD@postgres:5432/tomato
+      REDIS_URL: redis://redis:6379/0
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
@@ -12,6 +15,9 @@ services:
     build: .
     command: python -m app.worker
     env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://tomato:REPLACE_DATABASE_PASSWORD@postgres:5432/tomato
+      REDIS_URL: redis://redis:6379/0
     depends_on:
       postgres: {condition: service_healthy}
       redis: {condition: service_healthy}
