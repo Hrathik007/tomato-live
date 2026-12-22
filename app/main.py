@@ -19,17 +19,17 @@ from sqlalchemy.orm import Session
 
 from app.auth import current_actor, issue_token, require_roles
 from app.config import settings
-from app.db import Base, engine, get_db
+from app.db import Base, engine, get_db, SessionLocal
 from app.dispatch import active_load, eta_minutes, location_is_online
 from app.infra import RIDER_GEO_KEY, TRACK_CHANNEL_PREFIX, enqueue_dispatch, publish_order_event, redis
-from app.models import (Actor, IdempotencyKey, Offer, Order, OrderEvent, OrderStatus, PaymentEvent,
-                        RiderLocation, Role, utcnow)
+from app.models import (Actor, IdempotencyKey, Offer, Order, OrderEvent, OrderStatus, OutboxEvent,
+                        PaymentEvent, RiderLocation, Role, utcnow)
 from app.schemas import EvalActors, LocationPing, OrderCreate, StatusChange, SupportAsk
 
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("tomato")
 Transitions = {
-    OrderStatus.PLACED: {OrderStatus.CANCELLED},
+    OrderStatus.PLACED: {OrderStatus.ACCEPTED, OrderStatus.CANCELLED},
     OrderStatus.ACCEPTED: {OrderStatus.READY, OrderStatus.CANCELLED},
     OrderStatus.READY: {OrderStatus.PICKED_UP, OrderStatus.CANCELLED},
     OrderStatus.PICKED_UP: {OrderStatus.DELIVERED},
@@ -73,8 +73,10 @@ async def validation_error(_request: Request, exc: RequestValidationError):
                     for issue in exc.errors()]}})
 
 
-def event(db: Session, order: Order, kind: str, payload: dict | None = None):
-    row = OrderEvent(order_id=order.id, kind=kind, payload=payload or {})
+def event(db: Session, order: Order, kind: str, payload: dict | None = None,
+          actor: Actor | None = None):
+    row = OrderEvent(order_id=order.id, actor_id=actor.id if actor else None,
+                     kind=kind, payload=payload or {})
     db.add(row)
     db.flush()
     return row
@@ -127,30 +129,30 @@ def create_order(body: OrderCreate, request: Request,
                  idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None):
     if not idempotency_key or not 1 <= len(idempotency_key) <= 200:
         raise HTTPException(400, "Idempotency-Key header is required (1-200 characters)")
+    canonical = json.dumps(body.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(canonical.encode()).hexdigest()
+    existing = db.get(IdempotencyKey, (actor.id, idempotency_key))
+    if existing:
+        if existing.request_hash != digest:
+            raise HTTPException(409, "Idempotency-Key was already used for a different request")
+        return order_json(db.get(Order, existing.order_id))
     restaurant = db.get(Actor, body.restaurant_id)
     if not restaurant or restaurant.role != Role.restaurant:
         raise HTTPException(422, "restaurant_id must identify a restaurant")
-    canonical = json.dumps(body.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
-    digest = hashlib.sha256(canonical.encode()).hexdigest()
-    existing = db.get(IdempotencyKey, idempotency_key)
-    if existing:
-        if existing.customer_id != actor.id or existing.request_hash != digest:
-            raise HTTPException(409, "Idempotency-Key was already used for a different request")
-        return order_json(db.get(Order, existing.order_id))
     order = Order(customer_id=actor.id, restaurant_id=restaurant.id, total=Decimal(str(body.total)),
                   currency=body.currency.upper(), delivery_lat=body.delivery.lat,
                   delivery_lng=body.delivery.lng, status=OrderStatus.PLACED)
-    db.add(order)
-    db.flush()
-    db.add(IdempotencyKey(key=idempotency_key, customer_id=actor.id,
-                          request_hash=digest, order_id=order.id))
-    event(db, order, "order.created")
     try:
+        db.add(order)
+        db.flush()
+        db.add(IdempotencyKey(key=idempotency_key, customer_id=actor.id,
+                              request_hash=digest, order_id=order.id))
+        event(db, order, "order.created", actor=actor)
         db.commit()
     except IntegrityError:
         db.rollback()
-        existing = db.get(IdempotencyKey, idempotency_key)
-        if existing and existing.customer_id == actor.id and existing.request_hash == digest:
+        existing = db.get(IdempotencyKey, (actor.id, idempotency_key))
+        if existing and existing.request_hash == digest:
             return order_json(db.get(Order, existing.order_id))
         raise HTTPException(409, "Idempotency-Key conflict")
     return order_json(order)
@@ -158,13 +160,17 @@ def create_order(body: OrderCreate, request: Request,
 
 @app.post("/api/payments/webhook")
 async def payment_webhook(request: Request, x_signature: Annotated[str | None, Header(alias="X-Signature")] = None,
-                          db: Session = Depends(get_db)):
+                          ):
     raw = await request.body()
+    return await asyncio.to_thread(process_payment_webhook, raw, x_signature)
+
+
+def process_payment_webhook(raw: bytes, x_signature: str | None):
     match = re.fullmatch(r"t=(\d+),v1=([0-9a-fA-F]{64})", x_signature or "")
     if not match:
         raise HTTPException(401, "Invalid webhook signature")
     timestamp, supplied = int(match.group(1)), match.group(2).lower()
-    if abs(time.time() - timestamp) > 300:
+    if abs(time.time() - timestamp) > settings.webhook_timestamp_tolerance_seconds:
         raise HTTPException(401, "Webhook signature timestamp expired")
     signed = f"{timestamp}.".encode() + raw
     expected = hmac.new(settings.webhook_secret.encode(), signed, hashlib.sha256).hexdigest()
@@ -177,33 +183,44 @@ async def payment_webhook(request: Request, x_signature: Annotated[str | None, H
         if payload.get("type") != "payment.succeeded":
             raise HTTPException(400, "Unsupported payment event")
         data = payload["data"]
+        if not isinstance(data, dict) or not isinstance(payload.get("id"), str):
+            raise ValueError("invalid event fields")
         order_id = data["order_id"]
+        if not isinstance(order_id, str) or not order_id:
+            raise ValueError("invalid order ID")
         amount = Decimal(str(data["amount"]))
-        event_id = str(payload["id"])
-        if not amount.is_finite() or not 1 <= len(event_id) <= 200:
+        event_id = payload["id"]
+        if not amount.is_finite() or amount <= 0 or not 1 <= len(event_id) <= 200:
             raise ValueError("invalid amount or event ID")
     except (ValueError, KeyError, TypeError, json.JSONDecodeError, InvalidOperation):
         raise HTTPException(422, "Invalid payment event body")
-    order = db.scalar(select(Order).where(Order.id == order_id).with_for_update())
-    if not order:
-        raise HTTPException(404, "Order not found")
-    if amount != Decimal(order.total):
-        raise HTTPException(409, "Payment amount does not match order total")
-    if db.get(PaymentEvent, event_id):
-        return {"received": True, "duplicate": True}
-    if order.status != OrderStatus.PLACED:
-        if order.payment_succeeded:
-            db.add(PaymentEvent(id=event_id, order_id=order.id))
-            db.commit()
+    payload_hash = hashlib.sha256(json.dumps(
+        payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    with SessionLocal() as db:
+        order = db.scalar(select(Order).where(Order.id == order_id).with_for_update())
+        if not order:
+            raise HTTPException(404, "Order not found")
+        prior_event = db.get(PaymentEvent, event_id)
+        if prior_event:
+            if prior_event.payload_hash != payload_hash or prior_event.order_id != order.id:
+                raise HTTPException(409, "Webhook event ID was reused with different content")
             return {"received": True, "duplicate": True}
-        raise HTTPException(409, "Order is not awaiting payment")
-    order.payment_succeeded = True
-    order.status = OrderStatus.ACCEPTED
-    db.add(PaymentEvent(id=event_id, order_id=order.id))
-    event(db, order, "payment.succeeded", {"event_id": event_id})
-    db.commit()
-    publish_order_event(order.id, {"type": "status", "status": order.status.value})
-    return {"received": True, "duplicate": False}
+        if amount != Decimal(order.total):
+            raise HTTPException(409, "Payment amount does not match order total")
+        if order.status != OrderStatus.PLACED or order.payment_succeeded:
+            raise HTTPException(409, "Order is not awaiting payment")
+        order.payment_succeeded = True
+        db.add(PaymentEvent(id=event_id, order_id=order.id, payload_hash=payload_hash))
+        event(db, order, "payment.succeeded", {"event_id": event_id})
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            prior_event = db.get(PaymentEvent, event_id)
+            if prior_event and prior_event.payload_hash == payload_hash and prior_event.order_id == order.id:
+                return {"received": True, "duplicate": True}
+            raise HTTPException(409, "Webhook event ID was reused with different content")
+        return {"received": True, "duplicate": False}
 
 
 @app.post("/api/orders/{order_id}/status")
@@ -230,7 +247,7 @@ def change_order_status(order_id: str, body: StatusChange,
         for offer in db.scalars(select(Offer).where(Offer.order_id == order.id,
                                               Offer.state == "pending")):
             offer.state, offer.responded_at = "cancelled", utcnow()
-    elif next_status in {OrderStatus.READY}:
+    elif next_status in {OrderStatus.ACCEPTED, OrderStatus.READY}:
         if actor.role != Role.restaurant or actor.id != order.restaurant_id:
             raise HTTPException(403, "Only the order restaurant can update this status")
         if not order.payment_succeeded:
@@ -246,11 +263,12 @@ def change_order_status(order_id: str, body: StatusChange,
     if next_status == OrderStatus.READY:
         order.dispatch_state = "queued"
         order.dispatch_retry_at = None
-    event(db, order, "order.status", {"status": next_status.value})
+    event(db, order, "order.status", {"status": next_status.value}, actor=actor)
+    if next_status == OrderStatus.READY:
+        db.add(OutboxEvent(event_type="dispatch.ready", aggregate_id=order.id,
+                           payload={"order_id": order.id}))
     db.commit()
     publish_order_event(order.id, {"type": "status", "status": next_status.value})
-    if next_status == OrderStatus.READY:
-        enqueue_dispatch(order.id)
     return order_json(order)
 
 

@@ -9,7 +9,7 @@ from sqlalchemy import exists, or_, select
 from app.db import SessionLocal
 from app.dispatch import expire_offers, make_offer
 from app.infra import DISPATCH_STREAM, redis
-from app.models import Offer, Order, OrderStatus
+from app.models import Offer, Order, OrderStatus, OutboxEvent
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 GROUP = "dispatch-workers"
@@ -34,11 +34,27 @@ def handle_messages(messages):
             logging.exception("dispatch message failed id=%s", message_id)
 
 
+def relay_outbox(limit=100):
+    """Publish committed outbox rows at least once; DB locks coordinate workers."""
+    with SessionLocal() as db:
+        rows = list(db.scalars(select(OutboxEvent).where(
+            OutboxEvent.published_at.is_(None)).order_by(OutboxEvent.created_at)
+            .with_for_update(skip_locked=True).limit(limit)))
+        for row in rows:
+            redis.xadd(DISPATCH_STREAM, {"order_id": row.aggregate_id, "outbox_id": row.id},
+                       maxlen=100000, approximate=True)
+            row.published_at = datetime.now(timezone.utc)
+        if rows:
+            db.commit()
+        return len(rows)
+
+
 def run():
     ensure_group()
     logging.info("dispatch worker started")
     while True:
         try:
+            relay_outbox()
             with SessionLocal() as db:
                 expire_offers(db)
                 # Repair the DB-commit/Redis-enqueue crash window and retry orders

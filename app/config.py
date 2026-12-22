@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     jwt_secret: str = "dev-only-change-this-secret"
     jwt_expire_minutes: int = 10080
     webhook_secret: str = "replace-with-a-private-webhook-secret"
+    webhook_timestamp_tolerance_seconds: int = 300
     enable_eval_hooks: bool = Field(default=False, validation_alias=AliasChoices(
         "ENABLE_EVAL_HOOKS", "EVAL_ACTORS_ENABLED"))
     dispatch_radius_km: float = 8.0

@@ -15,7 +15,7 @@ The API is at `http://localhost:8000`; interactive OpenAPI is at [`/docs`](http:
 
 For local Python development, create `.venv` with Python 3.12, activate it, then run `python -m pip install -e '.[dev]'`. The Compose API and worker override database/Redis hostnames to `postgres` and `redis`; host-run Python uses the localhost URLs from `.env.example`.
 
-Run the Phase 1 black-box checks against the running Compose stack with `source .venv/bin/activate && pytest tests/test_phase1_runtime.py -v`. These checks require the evaluation hook to be enabled in `.env`.
+Run the real PostgreSQL/Redis integration checks against the running Compose stack with `source .venv/bin/activate && pytest tests/test_phase1_runtime.py tests/test_phase2_orders_payments.py -v`. These checks require the evaluation hook to be enabled in `.env`.
 
 ### Test actors and login tokens
 
@@ -44,13 +44,13 @@ curl -X POST http://localhost:8000/api/payments/webhook \
   -H "X-Signature: t=$t,v1=$sig" -H 'Content-Type: application/json' --data-binary "$body"
 ```
 
-The service rejects bad signatures, timestamps outside five minutes, mismatched amounts, and invalid state. A payment event ID is stored once; duplicate delivery is acknowledged without repeating the state transition.
+The service rejects bad signatures, timestamps outside the configured tolerance (five minutes by default), mismatched amounts, and invalid state. A payment event ID and payload fingerprint are stored once; an identical duplicate is acknowledged, while a changed payload using that ID returns `409`. Payment success sets the payment flag but leaves the order `PLACED`; the restaurant must accept it through the status endpoint.
 
 ## API flow
 
-1. A customer creates an order using `POST /api/orders` with `Idempotency-Key`. The order remains `PLACED` until a valid payment webhook arrives.
-2. A successful payment changes it to `ACCEPTED`. The restaurant changes it to `READY` with `POST /api/orders/{id}/status`.
-3. The API writes a dispatch message to Redis Streams. The worker selects the nearest online rider with capacity and creates a 30-second offer. The rider can inspect offers and accept one. On timeout, dispatch excludes that rider and offers the order to the next candidate.
+1. A customer creates an order using `POST /api/orders` with `Idempotency-Key`. The order starts `PLACED` with pending payment.
+2. A valid payment webhook marks payment successful but leaves the order `PLACED`. The restaurant explicitly changes it to `ACCEPTED` and then `READY` with `POST /api/orders/{id}/status`.
+3. The READY transition and `dispatch.ready` outbox row commit together. The worker relays outbox rows to Redis Streams, then selects the nearest online rider with capacity and creates a 30-second offer. The rider can inspect offers and accept one. On timeout, dispatch excludes that rider and offers the order to the next candidate.
 4. Riders send `POST /api/riders/{id}/location` pings (typically every five seconds). Customers subscribe with `GET /api/orders/{id}/track` using `Accept: text/event-stream` and a Bearer JWT. Events include order snapshots, state, rider coordinates and a straight-line ETA estimate.
 5. The assigned rider advances the order through `PICKED_UP` and `DELIVERED`.
 
@@ -58,15 +58,16 @@ All error responses use `{"error":{"code":"...","message":"...","details":...}}`
 
 ## Feature status
 
-- Implemented: JWT bearer auth and customer/restaurant/rider/admin role checks; request validation; legal order state transitions; idempotent order creation; signed and replay-safe payment events; latest-location storage and Redis GEO radius queries; offline exclusion after 60 seconds; queued dispatch with 30-second expiring offers; capacity checks serialized on the rider row; SSE tracking with ETA; grounded customer support and ops delay classification; OpenAPI docs.
+- Implemented: JWT bearer auth and customer/restaurant/rider/admin role checks; request validation; legal order state transitions; customer-scoped, request-hash idempotency; signed, conflict-detecting payment event replay protection; transactional outbox to Redis Streams; latest-location storage and Redis GEO radius queries; offline exclusion after 60 seconds; queued dispatch with 30-second expiring offers; capacity checks serialized on the rider row; SSE tracking with ETA; grounded customer support and ops delay classification; OpenAPI docs.
 - Deployment: Docker Compose provides PostgreSQL, Redis, API, and an independent dispatch worker. Alembic owns schema versioning.
 - Simulator: `python scripts/simulate.py` creates 200 paid orders, 100 riders and sends moving rider pings. It is a load/demo harness, not a benchmark report.
 - Challenge hook: `POST /api/eval/actors` must be enabled with `ENABLE_EVAL_HOOKS=true` in the challenge deployment.
 
 ### Verification log
 
-- Code and route contract reviewed against the challenge brief.
-- Docker build, database migrations, HTTP flows, and simulator were not run in this workspace: Docker and GitHub CLI are unavailable here.
+- Phase 1 and 2 integration suites run against the local Docker Compose PostgreSQL and Redis services. Latest results are recorded in `IMPLEMENTATION_PLAN.md` and `AI_USAGE.md`.
+- `docker compose up --build` applies Alembic migrations before API startup; `/health` checks PostgreSQL and Redis, and `/docs` exposes OpenAPI.
+- Latest combined Phase 1+2 run: 7 passed, 0 failed in 5.49s. Phase 2 tests exercise concurrent idempotency, webhook replay, status locking, access control, and the outbox/worker handoff against real PostgreSQL and Redis.
 
 ## AI usage log
 
