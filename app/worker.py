@@ -14,8 +14,9 @@ from app.dispatch import expire_offers, make_offer
 from app.infra import (DISPATCH_DEADLETTER_STREAM, DISPATCH_RETRY_KEY_PREFIX,
                        DISPATCH_STREAM, TRACK_CHANNEL_PREFIX, redis)
 from app.config import settings
-from app.location import cleanup_stale_locations
-from app.models import Offer, Order, OrderStatus, OutboxEvent
+from app.location import remove_stale_locations
+from app.models import Actor, Offer, Order, OrderAssignment, OrderStatus, OutboxEvent, utcnow
+from app.tracking import tracking_event
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 GROUP = "dispatch-workers"
@@ -79,6 +80,28 @@ def relay_outbox(limit=100):
         return len(rows)
 
 
+def enqueue_offline_tracking(rider_ids):
+    """Durably enqueue one offline transition per active order after Redis prunes a rider."""
+    if not rider_ids:
+        return 0
+    with SessionLocal() as db:
+        active = db.execute(select(Order, Actor).join(
+            OrderAssignment, OrderAssignment.order_id == Order.id).join(
+            Actor, Actor.id == Order.restaurant_id).where(
+            OrderAssignment.rider_id.in_(rider_ids),
+            OrderAssignment.released_at.is_(None),
+            Order.status.in_([OrderStatus.ACCEPTED, OrderStatus.READY, OrderStatus.PICKED_UP])))
+        rows = list(active)
+        transition_at = utcnow()
+        for order, restaurant in rows:
+            db.add(OutboxEvent(event_type="tracking.publish", aggregate_id=order.id,
+                payload=tracking_event(order, "rider_offline", restaurant=restaurant,
+                                       server_timestamp=transition_at, force_offline=True)))
+        if rows:
+            db.commit()
+        return len(rows)
+
+
 def run():
     logging.info("dispatch worker started")
     last_location_cleanup = 0.0
@@ -89,9 +112,11 @@ def run():
             ensure_group()
             now_monotonic = time.monotonic()
             if now_monotonic - last_location_cleanup >= settings.location_cleanup_interval_seconds:
-                removed = cleanup_stale_locations()
+                removed = remove_stale_locations()
                 if removed:
-                    logging.info("removed %d stale rider locations", removed)
+                    notified = enqueue_offline_tracking(removed)
+                    logging.info("removed %d stale rider locations; queued %d offline events",
+                                 len(removed), notified)
                 last_location_cleanup = now_monotonic
             relay_outbox()
             with SessionLocal() as db:

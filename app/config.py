@@ -22,6 +22,12 @@ class Settings(BaseSettings):
     location_offline_seconds: int = 60
     dispatch_candidate_limit: int = 1000
     location_cleanup_interval_seconds: int = 15
+    eta_average_speed_kmh: float = Field(default=20.0, gt=0)
+    eta_road_distance_factor: float = Field(default=1.25, gt=0)
+    eta_pickup_handling_seconds: int = Field(default=300, ge=0)
+    eta_minimum_seconds: int = Field(default=60, ge=0)
+    sse_heartbeat_seconds: int = Field(default=15, ge=1)
+    sse_event_queue_size: int = Field(default=64, ge=1)
     app_env: str = "development"
 
 

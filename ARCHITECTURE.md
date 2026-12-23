@@ -17,7 +17,7 @@ flowchart LR
 
 ## Ownership and data model
 
-- `actors`: UUID identity, role and rider capacity. The token contains actor ID and role; each request also resolves the actor row.
+- `actors`: UUID identity, role, rider capacity, and optional restaurant coordinates. The token contains actor ID and role; each request also resolves the actor row. Restaurant coordinates are nullable because this service has no restaurant registration API; the eval hook seeds them from its supplied `near` point.
 - `orders`: customer, restaurant, total, delivery point, status, payment flag, optional assigned rider and dispatch state. Status changes are validated in the API against a fixed transition map.
 - `idempotency_keys`: request hash and resulting order, with `(customer_id, key)` as the primary key. Identical requests by one customer return the original order; changed payloads for that customer/key return `409`. A different customer has a separate key scope.
 - `rider_locations`: retained as a legacy/snapshot table for migrations and future periodic snapshots. The live location endpoint does not write this table per ping; no periodic PostgreSQL snapshot job is currently enabled.
@@ -53,15 +53,27 @@ Order reads are limited to the owning customer, owning restaurant, or assigned r
 
 The webhook verifies HMAC-SHA256 over the exact timestamp prefix and raw request bytes with constant-time comparison and a configurable timestamp tolerance. It locks the order, checks amount and state, then stores a unique event ID and canonical payload hash in the same transaction as the payment flag. Payment success leaves the order in `PLACED`; the restaurant must explicitly accept it. Replayed identical IDs return `{"received":true,"duplicate":true}`; reused IDs with different content are rejected with `409`. Historical payment events migrated without a fingerprint are marked with a sentinel and safely reject replay as a conflict because their original payload is unavailable.
 
-## Tracking and ETA
+## SSE tracking and event ordering
 
-Each rider ping replaces a single location row and Redis GEO member. Redis is used for nearest-neighbor candidate lookup; Postgres `updated_at` enforces offline expiry and provides an audit-quality latest timestamp. Tracking fan-out includes the rider point and a simple straight-line distance / 21 km/h estimate, rounded to minutes. It is a sensible baseline and not a road-network navigation estimate. Production routing can replace that function with a maps provider behind the same response shape.
+`GET /api/orders/{id}/track` authenticates with the existing Bearer JWT and checks order ownership before creating a Redis subscription. Customers see only their own order; restaurant, assigned rider, and admin access follow the existing resource authorization helper. Each connection subscribes to `tomato:track:{order_id}` on shared Redis, so publishers and subscribers can be on different API instances. The stream preserves the existing `event: snapshot` and `event: update` frames and legacy JSON `type` values; new clients use canonical JSON `event_type` values (`snapshot`, `order_status`, `rider_assigned`, `rider_location`, `rider_offline`, `rider_online`, `eta_update`, `heartbeat`).
+
+The endpoint registers the Redis subscription and consumes its acknowledgement before reading PostgreSQL order state and the current Redis location. It then closes the database session before returning the streaming response. Events published during snapshot creation are buffered and sent after the snapshot; they can duplicate a fact already reflected in the snapshot, so event payloads include server timestamps, `status_updated_at`, and location freshness `updated_at`. Clients treat the snapshot as authoritative and ignore buffered status/location data older than the corresponding snapshot timestamp. Browser reconnects start a new request and receive a fresh snapshot; no event IDs or replay are claimed.
+
+The SSE handler uses `redis.asyncio` rather than blocking the FastAPI event loop. A background reader places messages in a bounded queue (`SSE_EVENT_QUEUE_SIZE`, default 64). On overflow, it sends `resync` and closes so the client reconnects for a current snapshot. A configurable heartbeat (`SSE_HEARTBEAT_SECONDS`, default 15) includes current online/freshness and ETA state. Client cancellation cancels the reader task, unsubscribes, and closes its Redis connection. Redis unavailability before streaming returns 503; during a stream it emits `tracking_unavailable` and ends the connection.
+
+The initial `snapshot` contains order state, restaurant and delivery coordinates, rider identity if assigned, fresh rider coordinates or `null`, freshness (`online`, `stale`, `age_seconds`, `updated_at`), ETA seconds/minutes, and server timestamp. Live frames carry the same common fields and retain compatibility values such as `type: location` while adding `event_type: rider_location`. Status changes are inserted into the transactional outbox in the same database transaction as the status. Assignment and offer events also use the outbox. Location events remain ephemeral and are published to every active order assignment for that rider; a rider with two active orders produces separately scoped events for both order channels. Offline cleanup atomically removes stale Redis location state and adds one offline outbox event per active assignment. The first fresh ping detects the offline-to-online transition, publishes `rider_online`, then location/ETA updates. Completed/cancelled orders stop tracking location, and their streams close after their terminal event.
+
+## ETA assumptions
+
+`app/eta.py` uses Haversine distances multiplied by `ETA_ROAD_DISTANCE_FACTOR` (default 1.25), then divides by `ETA_AVERAGE_SPEED_KMH` (20 km/h). Before pickup it adds rider-to-restaurant and restaurant-to-delivery legs plus `ETA_PICKUP_HANDLING_SECONDS` (300 seconds). After pickup it estimates rider-to-delivery only. The result is rounded up and bounded by `ETA_MINIMUM_SECONDS` (60). Missing restaurant coordinates or fresh rider coordinates yield unavailable ETA; delivery yields zero, cancellation yields unavailable. No traffic service exists. The system does not store delivery sequencing for multi-order riders, so ETA estimates the direct legs for that order and can understate waits behind another delivery.
+
+The optional `GET /tracking-demo` page uses a same-origin `fetch` stream so the browser can send Authorization headers. It holds the supplied token in memory only and is not part of the API's authentication model.
 
 ## Trade-offs and next steps
 
 - PostgreSQL row locks and constraints are the source of truth for assignment; Redis is never trusted to enforce rider capacity. This supports multiple API and worker processes.
 - A single latest-location row limits write amplification and storage for 5-second pings. Redis GEO has one member per rider; stale members are filtered using PostgreSQL time and can be pruned by a maintenance job.
-- Redis Pub/Sub prioritizes low-latency tracking; missed events are repaired on reconnect by the snapshot. A durable event broker can replace Pub/Sub if clients need guaranteed replay.
+- Redis Pub/Sub prioritizes low-latency tracking; missed events are repaired on reconnect by the snapshot, not replayed from a durable log.
 - Payments are a mock signed webhook, not a real payment provider. Production requires provider credentials and reconciliation.
 - The customer support tools use deterministic rules to keep status factual. A model can later phrase tool results, but it must not set or infer order state.
 - Batching and surge pricing are deliberately omitted so assignment/capacity invariants stay clear for the challenge walkthrough.

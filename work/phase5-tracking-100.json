@@ -1,0 +1,59 @@
+{
+  "connections_requested": 100,
+  "successful_sse_connections": 100,
+  "failed_sse_connections": 0,
+  "unexpected_disconnects": 0,
+  "duration_seconds": 20,
+  "gps_interval_seconds": 5.0,
+  "successful_location_pings": 4,
+  "failed_location_pings": 0,
+  "observed_gps_ping_cadence_seconds": 5.0,
+  "expected_events_per_type": 400,
+  "events_received": {
+    "rider_location": 400,
+    "eta_update": 400
+  },
+  "event_delivery_completeness_per_type": {
+    "rider_location": 1.0,
+    "eta_update": 1.0
+  },
+  "location_event_delivery_latency_ms": {
+    "p50": 30.362,
+    "p95": 39.057,
+    "p99": 41.104
+  },
+  "api_process_memory_and_connections": {
+    "before": {
+      "api_memory": "82.14MiB / 3.825GiB",
+      "postgres_connections": {
+        "total": 23,
+        "active": 1
+      },
+      "redis_subscribers": 100
+    },
+    "during": {
+      "api_memory": "81.92MiB / 3.825GiB",
+      "postgres_connections": {
+        "total": 23,
+        "active": 1
+      },
+      "redis_subscribers": 100
+    },
+    "after_disconnect": {
+      "api_memory": "82.14MiB / 3.825GiB",
+      "postgres_connections": {
+        "total": 23,
+        "active": 1
+      },
+      "redis_subscribers": 0
+    }
+  },
+  "redis_subscriber_count": {
+    "expected": 100,
+    "before_disconnect": 100,
+    "after_disconnect": 0
+  },
+  "stream_errors": [],
+  "redis_pubsub_durable_replay": false,
+  "environment": "local Docker Compose; one API and two dispatch workers; not a production capacity claim"
+}

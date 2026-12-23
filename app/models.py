@@ -43,6 +43,8 @@ class Actor(Base):
     role: Mapped[Role] = mapped_column(Enum(Role, name="actor_role"), nullable=False, index=True)
     capacity: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
     restaurant_id: Mapped[str | None] = mapped_column(String(36), nullable=True, unique=True)
+    latitude: Mapped[float | None] = mapped_column(Numeric(9, 6), nullable=True)
+    longitude: Mapped[float | None] = mapped_column(Numeric(9, 6), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 

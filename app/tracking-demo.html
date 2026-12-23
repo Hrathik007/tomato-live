@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tomato Live tracking demo</title>
+<style>
+  body{font:16px system-ui,sans-serif;max-width:900px;margin:2rem auto;padding:0 1rem;color:#222}
+  label{display:block;margin:.8rem 0 .25rem}input{box-sizing:border-box;width:100%;padding:.6rem}
+  button{margin:.8rem .4rem .8rem 0;padding:.6rem 1rem}pre{background:#f4f5f6;padding:1rem;white-space:pre-wrap;overflow-wrap:anywhere}
+  .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}.card{border:1px solid #ddd;border-radius:8px;padding:1rem}
+</style>
+<h1>Tomato Live tracking</h1>
+<p>Enter an order ID and its customer JWT. The token stays in this page's memory and is sent only to this API.</p>
+<label for="order">Order ID</label><input id="order" autocomplete="off">
+<label for="token">Customer JWT</label><input id="token" type="password" autocomplete="off">
+<button id="connect">Connect</button><button id="disconnect" disabled>Disconnect</button>
+<div class="grid">
+  <div class="card"><b>Connection:</b> <span id="connection">Disconnected</span></div>
+  <div class="card"><b>Order status:</b> <span id="status">—</span></div>
+  <div class="card"><b>Rider:</b> <span id="online">—</span></div>
+  <div class="card"><b>Coordinates:</b> <span id="coordinates">—</span></div>
+  <div class="card"><b>ETA:</b> <span id="eta">—</span></div>
+</div>
+<h2>Incoming events</h2><pre id="events" aria-live="polite"></pre>
+<script>
+(() => {
+  const byId = id => document.getElementById(id);
+  const log = byId("events");
+  let controller = null;
+  function show(data, eventName) {
+    if (data.status) byId("status").textContent = data.status;
+    byId("online").textContent = data.rider_online === true ? "Online" :
+      (data.rider_online === false ? "Offline / unavailable" : "Not assigned");
+    const point = data.rider_location;
+    byId("coordinates").textContent = point ? `${point.lat}, ${point.lng}` : "Unavailable";
+    byId("eta").textContent = data.eta_minutes == null ? "Unavailable" :
+      `${data.eta_minutes} min (${data.eta_seconds} sec)`;
+    log.textContent = `${new Date().toLocaleTimeString()} ${eventName}: ${JSON.stringify(data)}\n` +
+      log.textContent.slice(0, 12000);
+  }
+  async function connect() {
+    await disconnect();
+    const orderId = byId("order").value.trim();
+    const token = byId("token").value.trim();
+    if (!orderId || !token) { byId("connection").textContent = "Order ID and JWT required"; return; }
+    controller = new AbortController();
+    byId("connection").textContent = "Connecting…";
+    byId("connect").disabled = true;
+    byId("disconnect").disabled = false;
+    try {
+      const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}/track`, {
+        headers: {"Accept":"text/event-stream", "Authorization":`Bearer ${token}`},
+        signal: controller.signal
+      });
+      if (!response.ok || !response.body) throw new Error(`Tracking request failed (${response.status})`);
+      byId("connection").textContent = "Connected";
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "", eventName = "message", dataLines = [];
+      while (true) {
+        const {value, done} = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, {stream:true});
+        const lines = buffer.split(/\r?\n/); buffer = lines.pop() || "";
+        for (const line of lines) {
+          if (line.startsWith("event:")) eventName = line.slice(6).trim();
+          else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+          else if (!line && dataLines.length) {
+            const data = JSON.parse(dataLines.join("\n"));
+            show(data, data.event_type || eventName);
+            if (data.event_type === "resync" || data.event_type === "tracking_unavailable")
+              byId("connection").textContent = "Reconnect to refresh current state";
+            dataLines = []; eventName = "message";
+          }
+        }
+      }
+      if (!controller.signal.aborted) byId("connection").textContent = "Stream ended; reconnect for a fresh snapshot";
+    } catch (error) {
+      if (error.name !== "AbortError") byId("connection").textContent = error.message;
+    } finally {
+      byId("connect").disabled = false;
+      byId("disconnect").disabled = true;
+      controller = null;
+    }
+  }
+  async function disconnect() {
+    if (controller) controller.abort();
+    controller = null;
+    byId("connect").disabled = false;
+    byId("disconnect").disabled = true;
+    if (byId("connection").textContent === "Connected") byId("connection").textContent = "Disconnected";
+  }
+  byId("connect").addEventListener("click", connect);
+  byId("disconnect").addEventListener("click", disconnect);
+})();
+</script>
+</html>

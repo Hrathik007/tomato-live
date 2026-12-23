@@ -93,3 +93,78 @@ The report records HTTP status/failure counts, end-to-end dispatch percentiles, 
 ## Observed limits
 
 The Phase 3 location benchmark is intentionally retained as a follow-up signal: the 1,000-rider run had p95 request latency of 6,569 ms and bursts as long as 9.17 seconds; the 100-rider run had one disconnected request. Profile the API/Redis path and use batching or separate API capacity in the planned Phase 7 performance work. A local Compose result does not predict cloud behavior.
+
+## Phase 5 realtime tracking
+
+### Example live frame
+
+The server keeps the existing SSE framing (`event: snapshot`, then `event: update`) and adds the canonical `event_type` field. A rider-location update looks like:
+
+```json
+{
+  "type": "location",
+  "event_type": "rider_location",
+  "order_id": "ORDER_ID",
+  "status": "READY",
+  "rider_id": "RIDER_ID",
+  "rider_online": true,
+  "location": {"lat": 40.713, "lng": -74.006, "heading": 90},
+  "rider_location": {"lat": 40.713, "lng": -74.006},
+  "lat": 40.713,
+  "lng": -74.006,
+  "location_freshness": {
+    "online": true,
+    "stale": false,
+    "age_seconds": 0.01,
+    "updated_at": "2026-12-23T15:00:00+00:00"
+  },
+  "eta_seconds": 420,
+  "eta_minutes": 7,
+  "server_timestamp": "2026-12-23T15:00:00+00:00"
+}
+```
+
+An unavailable point or ETA is represented by `null`; stale coordinates are not included as live coordinates. Delivered orders have ETA 0. A cancelled order has unavailable ETA.
+
+### Authenticated curl example
+
+```sh
+curl -N http://localhost:8000/api/orders/ORDER_ID/track \
+  -H 'Accept: text/event-stream' \
+  -H 'Authorization: Bearer CUSTOMER_JWT'
+```
+
+The JWT is checked before Redis subscription. The resource check permits the customer who owns the order, its restaurant, its assigned rider, or an admin, matching the existing order-read policy. A different customer receives 404; rider coordinates are published only on channels for that rider's active order assignments.
+
+### Reviewer answers
+
+- **Why SSE instead of WebSockets?** Tracking is server-to-client after an ordinary authenticated HTTP request. SSE provides a simple one-way stream, standard HTTP proxy headers, and reconnect behavior without adding a second protocol. Riders continue sending GPS through the existing HTTP location endpoint.
+- **How does a location update reach a customer?** The API atomically updates Redis GEO, metadata, and last-seen state. It queries the rider's active order assignments and publishes an order-scoped `rider_location` and `eta_update` event to each order's Redis Pub/Sub channel. Every API instance subscribes to the same Redis service, so a ping handled by one instance reaches a customer connected to another.
+- **How is ETA calculated?** `app/eta.py` calculates Haversine distances and applies a configurable 1.25 road-distance factor and 20 km/h average speed. Before pickup it adds rider-to-restaurant, 300 seconds of pickup time, and restaurant-to-customer. After pickup it estimates rider-to-customer. The result is rounded up and bounded by a 60-second minimum. It is not traffic-aware. The service has no delivery sequence model, so it estimates each order's direct legs.
+- **What happens when the customer disconnects?** The response task is cancelled, its Pub/Sub reader is cancelled, and the subscription/Redis connection are closed. No PostgreSQL session remains open during the stream. On reconnect, the customer receives a fresh snapshot.
+- **What happens when Redis becomes unavailable?** If unavailable before stream setup, the route returns 503. During a stream, it emits `tracking_unavailable` and closes. A browser or client reconnect gets a new snapshot after Redis recovers. Pub/Sub is not a durable event log; missed events are not replayed.
+- **How are unrelated riders protected?** Authentication and resource ownership are checked before subscribing. The customer subscribes to one order-specific channel. Location publication queries only active assignments for the rider and writes each update to that order's channel; no global rider-location channel is exposed.
+- **How does it handle thousands of connections?** The stream uses `redis.asyncio`, a bounded 64-event queue, and short-lived setup DB access rather than a DB connection per open stream. Slow readers receive `resync` and reconnect for a current snapshot. The local benchmarks verified 100 and 300 simultaneous connections, not thousands. Higher scale requires deployment-level testing of API memory, Redis client/output-buffer limits, proxy timeouts, and multi-instance connection distribution.
+
+### Tests and benchmark
+
+Run realtime integration tests against the running Compose stack:
+
+```sh
+pytest tests/test_phase5_tracking.py -v
+```
+
+Reproduce the benchmarks at the two verified connection counts:
+
+```sh
+PYTHONPATH=. .venv/bin/python scripts/benchmark_tracking.py \
+  --connections 100 --duration-seconds 20 --gps-interval-seconds 5 \
+  --output work/phase5-tracking-100.json
+PYTHONPATH=. .venv/bin/python scripts/benchmark_tracking.py \
+  --connections 300 --duration-seconds 20 --gps-interval-seconds 5 \
+  --output work/phase5-tracking-300.json
+```
+
+Both actual runs opened every requested stream, delivered all 4 location and 4 ETA events per connection, and had no failed streams, ping failures or unexpected disconnects. Event delivery p50/p95/p99 was 30/39/41 ms at 100 connections and 66/88/96 ms at 300. PostgreSQL connections stayed at 23 (1 active) during both; Redis subscriber count returned to zero after each run. API container memory was about 82 MiB at 100 and 101 MiB at 300 during the run. See the JSON reports for exact before/during/after readings. These short MacBook/Docker measurements are not production capacity estimates.
+
+Open [`/tracking-demo`](http://localhost:8000/tracking-demo) for the minimal same-origin browser demo. It uses a password-style input for the JWT, stores it only in memory, and sends it in the Authorization header; no credential is embedded in the HTML.

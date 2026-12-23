@@ -5,14 +5,15 @@ import logging
 import re
 import time
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -22,9 +23,11 @@ from app.config import settings
 from app.db import Base, engine, get_db, SessionLocal
 from app.dispatch import active_load, eta_minutes, location_is_online
 from app.infra import TRACK_CHANNEL_PREFIX, enqueue_dispatch, publish_order_event, redis
-from app.location import get_location, is_online, update_location
+from app.location import LocationSnapshot, get_location, is_online, update_location
 from app.models import (Actor, IdempotencyKey, Offer, OfferState, Order, OrderAssignment,
                         OrderEvent, OrderStatus, OutboxEvent, PaymentEvent, Role, utcnow)
+from app.tracking import normalize_legacy_event, tracking_event
+from redis.asyncio import Redis as AsyncRedis
 from redis.exceptions import RedisError
 from app.schemas import EvalActors, LocationPing, OrderCreate, StatusChange, SupportAsk
 
@@ -113,6 +116,12 @@ def health():
     return {"status": "ok"}
 
 
+@app.get("/tracking-demo", include_in_schema=False)
+def tracking_demo():
+    return FileResponse(Path(__file__).with_name("tracking-demo.html"),
+                        media_type="text/html; charset=utf-8")
+
+
 @app.post("/api/eval/actors")
 def eval_actors(body: EvalActors, db: Annotated[Session, Depends(get_db)]):
     if not settings.enable_eval_hooks:
@@ -122,6 +131,9 @@ def eval_actors(body: EvalActors, db: Annotated[Session, Depends(get_db)]):
                         (Role.customer, body.customers)):
         for _ in range(count):
             actor = Actor(role=role, capacity=body.rider_capacity if role == Role.rider else 0)
+            if role == Role.restaurant:
+                actor.latitude = body.near.lat
+                actor.longitude = body.near.lng
             db.add(actor)
             db.flush()
             item = {"id": actor.id, "token": issue_token(actor)}
@@ -286,8 +298,17 @@ def change_order_status(order_id: str, body: StatusChange,
     if next_status == OrderStatus.READY:
         db.add(OutboxEvent(event_type="dispatch.ready", aggregate_id=order.id,
                            payload={"order_id": order.id}))
+    try:
+        live_location = get_location(order.rider_id) if order.rider_id else None
+    except RedisError:
+        live_location = None
+    restaurant = db.get(Actor, order.restaurant_id)
+    status_payload = tracking_event(order, "order_status", restaurant=restaurant,
+                                    location=live_location)
+    status_payload["status_updated_at"] = order.updated_at.isoformat()
+    db.add(OutboxEvent(event_type="tracking.publish", aggregate_id=order.id,
+                       payload=status_payload))
     db.commit()
-    publish_order_event(order.id, {"type": "status", "status": next_status.value})
     return order_json(order)
 
 
@@ -298,15 +319,20 @@ def rider_location(rider_id: str, body: LocationPing,
     if actor.id != rider_id:
         raise HTTPException(403, "Rider can only update their own location")
     location = update_location(rider_id, body.lat, body.lng, body.heading)
-    now = location.updated_at
-    orders = db.scalars(select(Order).where(Order.rider_id == rider_id,
-                         Order.status.in_([OrderStatus.ACCEPTED, OrderStatus.READY,
-                                           OrderStatus.PICKED_UP])))
-    for order in orders:
-        publish_order_event(order.id, {"type": "location", "rider_id": rider_id,
-            "location": {"lat": body.lat, "lng": body.lng, "heading": body.heading},
-            "eta_minutes": eta_minutes(order, location), "at": now.isoformat()})
-    return {"rider_id": rider_id, "updated_at": now.isoformat()}
+    active_orders = db.execute(select(Order, Actor).join(
+        OrderAssignment, OrderAssignment.order_id == Order.id).join(
+        Actor, Actor.id == Order.restaurant_id).where(
+        OrderAssignment.rider_id == rider_id, OrderAssignment.released_at.is_(None),
+        Order.status.in_([OrderStatus.ACCEPTED, OrderStatus.READY, OrderStatus.PICKED_UP])))
+    for order, restaurant in active_orders:
+        event_type = "rider_online" if location.was_offline else "rider_location"
+        payload = tracking_event(order, event_type, restaurant=restaurant, location=location,
+                                 server_timestamp=location.updated_at)
+        publish_order_event(order.id, payload)
+        publish_order_event(order.id, tracking_event(
+            order, "eta_update", restaurant=restaurant, location=location,
+            server_timestamp=location.updated_at))
+    return {"rider_id": rider_id, "updated_at": location.updated_at.isoformat()}
 
 
 @app.get("/api/riders/{rider_id}/offers")
@@ -381,8 +407,10 @@ def accept_offer(rider_id: str, offer_id: str,
         other.resolution_reason = "order_assigned"
     event(db, order, "dispatch.assigned", {"rider_id": rider_id, "offer_id": offer_id}, actor=actor)
     db.add(OrderAssignment(order_id=order.id, rider_id=rider_id, assigned_at=now))
+    restaurant = db.get(Actor, order.restaurant_id)
     db.add(OutboxEvent(event_type="tracking.publish", aggregate_id=order.id,
-                       payload={"type": "assigned", "rider_id": rider_id}))
+                       payload=tracking_event(order, "rider_assigned", restaurant=restaurant,
+                                              location=location, server_timestamp=now)))
     db.commit()
     return {"accepted": True, "order_id": order.id, "rider_id": rider_id}
 
@@ -403,31 +431,161 @@ async def track_order(order_id: str, request: Request,
     order = db.get(Order, order_id)
     if not order or not can_read_order(actor, order):
         raise HTTPException(404, "Order not found")
-    rider_location = get_location(order.rider_id)
-    if not location_is_online(rider_location):
-        rider_location = None
-    initial = {"type": "snapshot", "order": order_json(order),
-               "rider_online": rider_location is not None,
-               "rider_location": ({"lat": float(rider_location.latitude),
-                                   "lng": float(rider_location.longitude)} if rider_location else None),
-               "eta_minutes": eta_minutes(order, rider_location)}
+    async_redis = AsyncRedis.from_url(settings.redis_url, decode_responses=True)
+    pubsub = async_redis.pubsub()
+    try:
+        # Subscribe before reading the snapshot so state changes during snapshot
+        # construction remain buffered for delivery afterward.
+        await pubsub.subscribe(TRACK_CHANNEL_PREFIX + order_id)
+        await pubsub.get_message(ignore_subscribe_messages=False, timeout=1.0)
+        db.refresh(order)
+        restaurant = db.get(Actor, order.restaurant_id)
+        trackable_status = order.status in {
+            OrderStatus.ACCEPTED, OrderStatus.READY, OrderStatus.PICKED_UP}
+        try:
+            rider_location = (await asyncio.to_thread(get_location, order.rider_id)
+                              if order.rider_id and trackable_status else None)
+        except RedisError:
+            raise HTTPException(503, "Tracking is temporarily unavailable")
+        online_location = rider_location if location_is_online(rider_location) else None
+        initial = tracking_event(
+            order, "snapshot", restaurant=restaurant, location=rider_location,
+            force_offline=bool(order.rider_id and trackable_status and
+                               online_location is None))
+        initial["order"] = order_json(order)
+        initial["status_updated_at"] = order.updated_at.isoformat()
+        initial["restaurant_location"] = (
+            {"lat": float(restaurant.latitude), "lng": float(restaurant.longitude)}
+            if restaurant and restaurant.latitude is not None and restaurant.longitude is not None
+            else None)
+        initial["delivery_location"] = {"lat": float(order.delivery_lat),
+                                         "lng": float(order.delivery_lng)}
+        initial["location_freshness"]["age_seconds"] = (
+            round(max(0.0, (datetime.now(timezone.utc) - rider_location.updated_at).total_seconds()), 3)
+            if rider_location else None)
+        # The DB session may be closed by FastAPI after the response finishes; close
+        # it explicitly now so a long-lived stream consumes no PostgreSQL connection.
+        db.close()
+    except HTTPException:
+        with suppress(RedisError):
+            await pubsub.aclose()
+        with suppress(RedisError):
+            await async_redis.aclose()
+        raise
+    except RedisError:
+        with suppress(RedisError):
+            await pubsub.aclose()
+        with suppress(RedisError):
+            await async_redis.aclose()
+        db.close()
+        raise HTTPException(503, "Tracking is temporarily unavailable")
 
     async def stream():
-        pubsub = redis.pubsub()
-        pubsub.subscribe(TRACK_CHANNEL_PREFIX + order_id)
-        try:
-            yield "event: snapshot\ndata: " + json.dumps(initial) + "\n\n"
+        queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=settings.sse_event_queue_size)
+
+        async def enqueue(item: dict):
+            if queue.full():
+                while not queue.empty():
+                    with suppress(asyncio.QueueEmpty):
+                        queue.get_nowait()
+                queue.put_nowait({"__resync__": True})
+                return False
+            queue.put_nowait(item)
+            return True
+
+        async def read_pubsub():
+            try:
+                async for message in pubsub.listen():
+                    if message.get("type") != "message":
+                        continue
+                    try:
+                        item = json.loads(message["data"])
+                    except (TypeError, json.JSONDecodeError):
+                        continue
+                    if not await enqueue(item):
+                        return
+            except asyncio.CancelledError:
+                raise
+            except RedisError:
+                await enqueue({"__unavailable__": True})
+
+        async def detect_disconnect():
             while not await request.is_disconnected():
-                message = await asyncio.to_thread(
-                    pubsub.get_message, ignore_subscribe_messages=True, timeout=5)
-                if message and message.get("type") == "message":
-                    yield "event: update\ndata: " + message["data"] + "\n\n"
-                else:
-                    yield ": keepalive\n\n"
+                await asyncio.sleep(1)
+
+        reader_task = asyncio.create_task(read_pubsub())
+        disconnect_task = asyncio.create_task(detect_disconnect())
+        last_location = online_location
+        try:
+            # Keep the assessment's original snapshot frame and payload fields.
+            yield "event: snapshot\ndata: " + json.dumps(initial, default=str) + "\n\n"
+            if order.status in {OrderStatus.DELIVERED, OrderStatus.CANCELLED}:
+                return
+            while True:
+                next_item = asyncio.create_task(queue.get())
+                done, _pending = await asyncio.wait(
+                    {next_item, disconnect_task},
+                    timeout=settings.sse_heartbeat_seconds,
+                    return_when=asyncio.FIRST_COMPLETED)
+                if disconnect_task in done:
+                    next_item.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await next_item
+                    break
+                if next_item not in done:
+                    next_item.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await next_item
+                    heartbeat = tracking_event(
+                        order, "heartbeat", restaurant=restaurant,
+                        location=last_location,
+                        force_offline=bool(order.rider_id and last_location is None))
+                    yield "event: update\ndata: " + json.dumps(heartbeat) + "\n\n"
+                    continue
+                item = next_item.result()
+                if item.get("__resync__"):
+                    yield "event: resync\ndata: " + json.dumps({
+                        "event_type": "resync", "order_id": order_id,
+                        "reason": "slow_consumer", "server_timestamp": utcnow().isoformat()}) + "\n\n"
+                    break
+                if item.get("__unavailable__"):
+                    yield "event: tracking_unavailable\ndata: " + json.dumps({
+                        "event_type": "tracking_unavailable", "order_id": order_id,
+                        "server_timestamp": utcnow().isoformat()}) + "\n\n"
+                    break
+                item = normalize_legacy_event(item, initial)
+                if item.get("event_type") == "order_status":
+                    event_status_at = item.get("status_updated_at")
+                    if event_status_at and event_status_at <= initial["status_updated_at"]:
+                        continue
+                if item.get("event_type") in {"rider_location", "rider_online"}:
+                    lat, lng = item.get("lat"), item.get("lng")
+                    if lat is not None and lng is not None:
+                        stamp = datetime.fromisoformat(item["server_timestamp"].replace("Z", "+00:00"))
+                        last_location = LocationSnapshot(order.rider_id, float(lat), float(lng),
+                                                         None, stamp)
+                elif item.get("event_type") == "rider_offline":
+                    last_location = None
+                yield "event: update\ndata: " + json.dumps(item, default=str) + "\n\n"
+                if (item.get("event_type") == "order_status" and
+                        item.get("status") in {OrderStatus.DELIVERED.value,
+                                                OrderStatus.CANCELLED.value}):
+                    break
         finally:
-            pubsub.close()
+            disconnect_task.cancel()
+            reader_task.cancel()
+            with suppress(asyncio.CancelledError):
+                await disconnect_task
+            with suppress(asyncio.CancelledError):
+                await reader_task
+            with suppress(RedisError):
+                await pubsub.aclose()
+            with suppress(RedisError):
+                await async_redis.aclose()
     return StreamingResponse(stream(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+                             headers={"Cache-Control": "no-cache, no-transform",
+                                      "X-Accel-Buffering": "no",
+                                      "Connection": "keep-alive"})
 
 
 @app.post("/api/support/ask")
@@ -443,7 +601,8 @@ def support_ask(body: SupportAsk, actor: Annotated[Actor, Depends(current_actor)
     location = get_location(order.rider_id)
     if not location_is_online(location):
         location = None
-    eta = eta_minutes(order, location)
+    restaurant = db.get(Actor, order.restaurant_id)
+    eta = eta_minutes(order, location, restaurant)
     question = body.question.lower()
     if "late" in question or "delay" in question:
         reason = classify_delay(order, location, eta)

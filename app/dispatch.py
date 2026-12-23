@@ -1,20 +1,13 @@
 from datetime import timedelta
-from math import asin, cos, radians, sin, sqrt
-
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.eta import eta_minutes_from_seconds, estimate_eta_seconds, haversine_km
 from app.infra import RIDER_GEO_KEY, enqueue_dispatch, redis
 from app.location import LocationSnapshot, fresh_candidate_ids, is_online
 from app.models import (Actor, Offer, OfferState, Order, OrderAssignment, OrderEvent,
                         OrderStatus, OutboxEvent, Role)
-
-
-def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
-    dlat, dlng = radians(lat2 - lat1), radians(lng2 - lng1)
-    a = sin(dlat / 2) ** 2 + cos(radians(lat1)) * cos(radians(lat2)) * sin(dlng / 2) ** 2
-    return 6371 * 2 * asin(sqrt(a))
 
 
 def active_load(db: Session, rider_id: str) -> int:
@@ -106,12 +99,11 @@ def expire_offers(db: Session) -> int:
     return len(rows)
 
 
-def eta_minutes(order: Order, location: LocationSnapshot | None) -> int | None:
+def eta_minutes(order: Order, location: LocationSnapshot | None,
+                restaurant: Actor | None = None) -> int | None:
     if not location_is_online(location):
-        return None
-    km = haversine_km(float(location.latitude), float(location.longitude),
-                      float(order.delivery_lat), float(order.delivery_lng))
-    return max(1, round(km / 0.35))
+        location = None
+    return eta_minutes_from_seconds(estimate_eta_seconds(order, location, restaurant))
 
 
 def location_is_online(location: LocationSnapshot | None) -> bool:

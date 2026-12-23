@@ -54,6 +54,24 @@ The service rejects bad signatures, timestamps outside the configured tolerance 
 4. Riders send `POST /api/riders/{id}/location` pings (typically every five seconds). The API atomically updates current location and freshness in Redis without writing PostgreSQL per ping. Customers subscribe with `GET /api/orders/{id}/track` using `Accept: text/event-stream` and a Bearer JWT. Events include an order snapshot, current rider coordinates and a straight-line ETA estimate.
 5. The assigned rider advances the order through `PICKED_UP` and `DELIVERED`.
 
+## Live tracking and ETA
+
+Customers authenticate with their Bearer JWT and can subscribe only to orders they own. `GET /api/orders/{id}/track` is an SSE endpoint. It keeps the original `event: snapshot` first frame and `event: update` live frame; live JSON retains legacy `type` values and adds canonical `event_type` values such as `order_status`, `rider_assigned`, `rider_location`, `rider_offline`, `rider_online`, `eta_update`, and `heartbeat`.
+
+```sh
+curl -N http://localhost:8000/api/orders/ORDER_ID/track \
+  -H 'Accept: text/event-stream' \
+  -H 'Authorization: Bearer CUSTOMER_JWT'
+```
+
+The snapshot contains the order, restaurant and delivery coordinates, assigned rider ID, current fresh rider location or `null`, online/freshness fields, `eta_seconds`/`eta_minutes`, and a server timestamp. Coordinates use `lat`/`lng`. Live updates carry `order_id`, `status`, `rider_id`, location freshness, and ETA fields. Stale coordinates are never sent as a live point. A delivered order reports ETA 0; a cancelled order reports unavailable ETA.
+
+ETA uses Haversine legs adjusted by `ETA_ROAD_DISTANCE_FACTOR` (1.25) and divided by `ETA_AVERAGE_SPEED_KMH` (20 km/h). Before pickup it estimates rider-to-restaurant + pickup handling (`ETA_PICKUP_HANDLING_SECONDS`, 300 seconds) + restaurant-to-customer; after pickup it estimates rider-to-customer. Estimates are rounded up and respect `ETA_MINIMUM_SECONDS` (60). Restaurant coordinates are nullable and evaluator actors are initialized at the supplied `near` point. If route coordinates or a fresh rider location are missing, ETA is `null`. This is not traffic-aware routing, and multi-order delivery sequencing is not modeled.
+
+The API subscribes to Redis Pub/Sub before reading the snapshot, then sends the snapshot before buffered live events; clients should treat the snapshot as authoritative and compare the included status/location timestamps if a buffered event is older. Browser `EventSource` reconnects to the same URL and receives a new snapshot. Redis Pub/Sub does not replay missed events or implement `Last-Event-ID`. Each stream uses an async Redis connection, a bounded event queue (`SSE_EVENT_QUEUE_SIZE`, 64), and no PostgreSQL connection for the stream lifetime. A slow consumer receives `resync` and the connection closes; a Redis outage before startup returns 503, while an outage during a stream emits `tracking_unavailable` and closes. Reconnection fetches current state again.
+
+Each API instance subscribes to the same order-specific Redis channel, so a location ping handled by one instance reaches subscribers connected to another. The dispatch worker detects stale rider locations after 60 seconds and publishes one offline event per active order; a fresh ping emits online recovery, location, and ETA updates. Coordinates are sent only on channels belonging to that rider's active order assignments.
+
 All error responses use `{"error":{"code":"...","message":"...","details":...}}`. `/health` checks PostgreSQL and Redis. Support answers at `POST /api/support/ask` use the persisted order and location through the named `fetch_order` and `classify_delay` tool functions. They return a grounded answer or say when data is missing; there is no live LLM dependency. Admin ops can read `/api/admin/delays/classify`.
 
 ## Feature status
@@ -67,9 +85,12 @@ All error responses use `{"error":{"code":"...","message":"...","details":...}}`
 
 - Phase 1 and 2 integration suites run against the local Docker Compose PostgreSQL and Redis services. Latest results are recorded in `IMPLEMENTATION_PLAN.md` and `AI_USAGE.md`.
 - `docker compose up --build` applies Alembic migrations before API startup; `/health` checks PostgreSQL and Redis, and `/docs` exposes OpenAPI.
-- Latest combined Phase 1–4 run: **26 passed, 0 failed** against real PostgreSQL and Redis. The final runtime check returned `{"status":"ok"}` from `/health`, HTTP 200 from `/docs`, and Alembic revision `0003_phase4 (head)`.
+- Latest combined Phase 1–5 run: **36 passed, 0 failed** against real PostgreSQL and Redis. The final runtime checks returned `{"status":"ok"}` from `/health`, HTTP 200 from `/docs` and `/tracking-demo`, Redis PONG, and Alembic revision `0004_phase5 (head)`.
 - Phase 3 benchmark harness: `python scripts/benchmark_locations.py --duration-seconds 15 --interval-seconds 5 --concurrency 100 --output work/phase3-location-benchmark-final.json`. One local run sent 300 pings across 100 riders with 299 HTTP 200 responses and 1 disconnected request (p50 498 ms, p95 773 ms), and 3,000 pings across 1,000 riders with all HTTP 200 responses (p50 3,638 ms, p95 6,569 ms). Location-table PostgreSQL insert/update statistics were unchanged at 16; Redis memory was 2,266,608 bytes after the run. The 1,000-rider burst durations reached 9.17 seconds, so this local single-container result does not demonstrate sustained production capacity at the five-second target.
 - Phase 4 stress run: 100 riders, 300 orders readied over 120 seconds, and 60 seconds to drain. All 300 orders were assigned and delivered; there were no capacity violations, duplicate assignments, late successful accepts, HTTP 5xx responses, or pending stream messages. The run did record 26 expired offers, long p95 assignment latency (about 33 seconds), and one rider-location request disconnected without an HTTP response. See [`work/phase4-dispatch-stress.json`](work/phase4-dispatch-stress.json) and the analysis in `IMPLEMENTATION_PLAN.md`; these local measurements do not establish production capacity.
+- Phase 5: `pytest tests/test_phase5_tracking.py -q` passed **10/10** against real HTTP, PostgreSQL, and Redis. The reproducible 20-second/5-second GPS runs delivered all expected events to 100 and 300 simultaneous SSE subscribers. At 100, location event p50/p95/p99 was 30/39/41 ms; API container memory was about 82 MiB; PostgreSQL connections remained 23 (1 active); Redis subscribers returned from 100 to 0 after disconnect. At 300, latency was 66/88/96 ms; memory was 98.5 MiB before and 101.2 MiB during; PostgreSQL connections stayed 23 (1 active); Redis subscribers returned from 300 to 0. Neither run had failed SSE connections, unexpected disconnects, failed pings, or event loss. These short local benchmarks are not production capacity claims. Full measurements are in [`phase5-tracking-100.json`](/Users/apple/Documents/Assignment/work/phase5-tracking-100.json) and [`phase5-tracking-300.json`](/Users/apple/Documents/Assignment/work/phase5-tracking-300.json).
+
+Open the optional same-origin browser demo at [`/tracking-demo`](http://localhost:8000/tracking-demo). It keeps the JWT in page memory and uses `fetch` streaming so it can send the Bearer header.
 
 ### Dispatch walkthrough
 
@@ -81,7 +102,7 @@ AI assistance was used to draft the service structure, API implementation, docs,
 
 ## Deployment notes
 
-Deploy the `api` and `dispatch-worker` commands as separate long-running processes using the same image, with managed PostgreSQL and Redis. Set environment variables from `.env.example`; keep `JWT_SECRET` private and set `WEBHOOK_SECRET` to the exact value supplied in the assessment instructions for challenge verification. Run migrations once as a release step. Use HTTPS at the ingress, configure proxy buffering off for SSE, and scale API replicas independently. Keep the dispatch worker consumer group shared. Redis GEO contains latest rider positions; PostgreSQL keeps one latest ping per rider, not a 5-second history table.
+Deploy the `api` and `dispatch-worker` commands as separate long-running processes using the same image, with managed PostgreSQL and Redis. Set environment variables from `.env.example`; keep `JWT_SECRET` private and set `WEBHOOK_SECRET` to the exact value supplied in the assessment instructions for challenge verification. Run migrations once as a release step. Use HTTPS at the ingress, configure proxy buffering off for SSE, and scale API replicas independently. Keep the dispatch worker consumer group shared. Redis GEO and per-rider Redis metadata contain current GPS state; GPS pings do not write to PostgreSQL.
 
 ## Repository checklist
 

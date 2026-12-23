@@ -137,13 +137,15 @@ def test_offer_contract_auth_and_ten_concurrent_duplicate_accepts_are_idempotent
         assert sql(f"SELECT rider_id FROM orders WHERE id='{order_id}'") == chosen["id"]
         assert sql(f"SELECT count(*) FROM offers WHERE order_id='{order_id}' AND state='ACCEPTED'") == "1"
         assert sql(f"SELECT count(*) FROM outbox_events WHERE aggregate_id='{order_id}' "
-                   "AND event_type='tracking.publish'") == "2"
+                   "AND event_type='tracking.publish'") == "4"
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             if sql(f"SELECT count(*) FROM outbox_events WHERE aggregate_id='{order_id}' "
-                   "AND event_type='tracking.publish' AND published_at IS NOT NULL") == "2":
+                   "AND event_type='tracking.publish' AND published_at IS NOT NULL") == "4":
                 break
             time.sleep(0.1)
+        assert sql(f"SELECT count(*) FROM outbox_events WHERE aggregate_id='{order_id}' "
+                   "AND event_type='tracking.publish' AND published_at IS NOT NULL") == "4"
         assert offers(client, chosen) == []
 
 
@@ -208,7 +210,10 @@ def test_multiple_riders_accept_multiple_orders_concurrently_without_capacity_vi
         order_ids = [ready_order(client, group, near, "multi-" + str(uuid4())) for _ in range(10)]
         pending = []
         for order_id in order_ids:
-            rider, item = wait_offer(client, riders, order_id, timeout=12)
+            # The complete Phase 1–5 suite runs through Redis recovery and can
+            # temporarily load both workers; keep this bounded but avoid making
+            # dispatch latency under suite load a flaky failure.
+            rider, item = wait_offer(client, riders, order_id, timeout=30)
             assert rider and item
             pending.append((rider, item, order_id))
         barrier = threading.Barrier(len(pending))
