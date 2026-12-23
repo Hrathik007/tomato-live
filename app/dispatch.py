@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.infra import RIDER_GEO_KEY, enqueue_dispatch, publish_order_event, redis
-from app.models import Actor, Offer, Order, OrderEvent, OrderStatus, RiderLocation, Role
+from app.location import LocationSnapshot, fresh_candidate_ids, is_online
+from app.models import Actor, Offer, Order, OrderEvent, OrderStatus, Role
 
 
 def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -37,21 +38,26 @@ def make_offer(db: Session, order_id: str) -> str | None:
     tried = set(db.scalars(select(Offer.rider_id).where(Offer.order_id == order_id)))
     candidates = redis.geosearch(RIDER_GEO_KEY, longitude=float(order.delivery_lng),
                                  latitude=float(order.delivery_lat), radius=settings.dispatch_radius_km,
-                                 unit="km", withdist=True, sort="ASC", count=500)
-    for rider_id, _distance in candidates:
-        if rider_id in tried:
-            continue
-        rider = db.scalar(select(Actor).where(Actor.id == rider_id, Actor.role == Role.rider)
-                          .with_for_update(skip_locked=True))
-        location = db.get(RiderLocation, rider_id)
-        if not rider or not location:
-            continue
-        stamp = location.updated_at
-        if stamp.tzinfo is None:
-            stamp = stamp.replace(tzinfo=timezone.utc)
-        if (now - stamp).total_seconds() >= settings.location_offline_seconds:
-            continue
-        if active_load(db, rider_id) >= rider.capacity:
+                                 unit="km", withdist=True, sort="ASC",
+                                 count=settings.dispatch_candidate_limit)
+    nearest = [rider_id for rider_id, _distance in candidates if rider_id not in tried]
+    online_ids = fresh_candidate_ids(nearest)
+    # Lock and read all nearby online rider rows in one query; aggregate capacity
+    # usage in two grouped queries instead of doing database round trips per rider.
+    riders = {rider.id: rider for rider in db.scalars(
+        select(Actor).where(Actor.id.in_(online_ids), Actor.role == Role.rider)
+        .order_by(Actor.id).with_for_update(skip_locked=True))} if online_ids else {}
+    ids = list(riders)
+    active_counts = dict(db.execute(select(Order.rider_id, func.count()).where(
+        Order.rider_id.in_(ids), Order.status.in_([OrderStatus.ACCEPTED, OrderStatus.READY,
+                                                   OrderStatus.PICKED_UP]))
+        .group_by(Order.rider_id)).all()) if ids else {}
+    pending_counts = dict(db.execute(select(Offer.rider_id, func.count()).where(
+        Offer.rider_id.in_(ids), Offer.state == "pending", Offer.expires_at > now)
+        .group_by(Offer.rider_id)).all()) if ids else {}
+    for rider_id in online_ids:  # preserve Redis nearest-first distance ordering
+        rider = riders.get(rider_id)
+        if not rider or active_counts.get(rider_id, 0) + pending_counts.get(rider_id, 0) >= rider.capacity:
             continue
         offer = Offer(order_id=order_id, rider_id=rider_id, state="pending",
                       expires_at=now + timedelta(seconds=settings.offer_ttl_seconds))
@@ -84,7 +90,7 @@ def expire_offers(db: Session) -> int:
     return len(rows)
 
 
-def eta_minutes(order: Order, location: RiderLocation | None) -> int | None:
+def eta_minutes(order: Order, location: LocationSnapshot | None) -> int | None:
     if not location_is_online(location):
         return None
     km = haversine_km(float(location.latitude), float(location.longitude),
@@ -92,11 +98,6 @@ def eta_minutes(order: Order, location: RiderLocation | None) -> int | None:
     return max(1, round(km / 0.35))
 
 
-def location_is_online(location: RiderLocation | None) -> bool:
-    if location is None:
-        return False
-    stamp = location.updated_at
-    if stamp.tzinfo is None:
-        stamp = stamp.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - stamp).total_seconds() < settings.location_offline_seconds
+def location_is_online(location: LocationSnapshot | None) -> bool:
+    return is_online(location)
 

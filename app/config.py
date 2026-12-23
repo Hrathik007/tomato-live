@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     dispatch_radius_km: float = 8.0
     offer_ttl_seconds: int = 30
     location_offline_seconds: int = 60
+    dispatch_candidate_limit: int = 1000
+    location_cleanup_interval_seconds: int = 15
     app_env: str = "development"
 
 

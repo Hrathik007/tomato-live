@@ -29,7 +29,7 @@ Avoid moving modules until imports and tests can be changed together. Do not int
 - `actors`: stable IDs, role, rider capacity. JWT subject resolves to this database row.
 - `orders`: customer, restaurant, amount/currency, status, payment state, delivery coordinates, assigned rider, dispatch retry state.
 - `idempotency_keys`: key, customer, canonical request hash, resulting order; unique key prevents concurrent duplicate creation.
-- `rider_locations`: one latest ping per rider in PostgreSQL; Redis GEO is the location search index.
+- Live current location/freshness are in Redis GEO, per-rider metadata hashes, and a last-seen sorted set. PostgreSQL `rider_locations` remains available for future periodic snapshots; API pings do not write it.
 - `offers`: order/rider, state, creation and expiry timestamps; unique `(order_id, rider_id)` prevents repeat offers to the same rider.
 - `payment_events`: unique provider event ID makes webhook processing replay-safe.
 - `order_events`: durable status and dispatch history. A transactional outbox is a planned improvement before swapping queue technology.
@@ -40,7 +40,7 @@ PostgreSQL row locks serialize dispatch and acceptance. Use lock order `order ->
 
 1. **Setup, database, auth, evaluation actors:** document current baseline, make evaluation-hook configuration match the requested env name, retain migration-owned schema, and add focused auth/contract coverage.
 2. **Orders and payments:** customer-scoped idempotency, safe state transitions/history, payment replay detection, transactional dispatch outbox, and real integration coverage.
-3. **Locations:** freshness, out-of-order pings, Redis GEO pipeline, offline behavior.
+3. **Locations:** atomic Redis location ingestion, server-time ordering, freshness, stale cleanup, and offline behavior.
 4. **Dispatch:** queue/outbox durability, offer expiry/recovery, lock and capacity race tests.
 5. **Tracking:** SSE contract, snapshot/reconnect behavior, ETA validation.
 6. **Support:** exact named grounded tools and provider-configurable LLM with deterministic fallback.
@@ -69,8 +69,22 @@ Authentication currently uses signed, expiring JWT bearer tokens issued by the e
 - Migration `0002_phase2` applied successfully to the running PostgreSQL 16 container.
 - Combined Phase 1+2 integration suite: `pytest tests/test_phase1_runtime.py tests/test_phase2_orders_payments.py -v` => **7 passed, 0 failed** in 5.49s. Phase 2 includes a 50-request simultaneous order-key race, concurrent webhook replay, concurrent status transition, role-scoped reads, payment signature/replay cases, READY outbox count, and offer-to-delivery terminal flow. Real API examples returned 201 for order creation, 200 for a valid webhook, and 200 for restaurant acceptance.
 - Iteration failures and fixes: a payment replay test first timed out because synchronous SQL was running in an `async` webhook handler and blocked the event loop while waiting on PostgreSQL row locks; DB work now runs in a worker thread with its own Session. A 50-request race exposed a unique violation during `flush` outside the conflict handler; the entire insert/flush/event/commit sequence is now covered. The end-to-end READY test initially lacked a PostgreSQL rider location row; adding an actual authenticated ping made the online-rider precondition explicit. Historical test riders also caused nearest-rider ties, so the lifecycle test now uses a random isolated coordinate to reliably assert the created offer belongs to its rider.
-- Phase 2 is complete and verified. Stop here until explicit approval for Phase 3.
+- Phase 2 was complete and verified before the user approved Phase 3.
+
+### Phase 3 execution status (approved; 2026-12-22)
+
+- Rider location updates use one atomic Redis Lua script to update GEO coordinates, heading/coordinate metadata, and last-seen together. Timestamps come from Redis server time; the current request schema has no client timestamp, so clients cannot submit out-of-order timestamps.
+- Per-ping PostgreSQL writes were removed. Eval actor initialization uses the same Redis location service. SSE snapshots, ETA/support answers, and admin delay classification read current Redis snapshots.
+- Dispatch searches nearest-first within `DISPATCH_RADIUS_KM` and `DISPATCH_CANDIDATE_LIMIT` (default 1,000), rejects stale last-seen scores before database work, locks eligible rider rows in one ordered query, and reads active assignment/pending-offer counts through grouped queries. Empty, offline, full-capacity, and Redis-unavailable paths fail safely. Offer acceptance rechecks freshness; stale acceptance is rejected and retried. Existing assignments remain assigned when a rider goes offline.
+- A worker cleanup loop removes stale last-seen, GEO, and metadata entries. Lua rechecks last-seen scores before deletion, so a concurrent fresh ping is preserved or re-adds the location. Location Pub/Sub is emitted only to channels of orders assigned to that rider.
+- Added `tests/test_phase3_locations.py` for actual HTTP auth/validation, Redis GEO accuracy and atomic metadata, repeated/concurrent pings, no PostgreSQL per-ping writes, offline cleanup/re-online and cleanup races, nearest-first/capacity/stale acceptance, no-nearby behavior, and Redis-unavailable HTTP responses.
+- Added `scripts/benchmark_locations.py` for authenticated HTTP bursts at five-second target intervals, 100 and 1,000 riders, adjustable duration/concurrency, Redis memory, and PostgreSQL location-table write counters.
+- Actual benchmark run (local Docker Compose, 15-second scheduled window, concurrency cap 100): 100 riders made 300 ping attempts over 3 bursts at 5-second starts; 299 succeeded and 1 connection closed without an HTTP response; p50/p95/p99 latency was 498/773/885 ms; burst durations were 0.52/0.81/0.97 seconds. 1,000 riders made 3,000 attempts over 3 bursts at 5-second starts; all succeeded; p50/p95/p99 latency was 3,638/6,569/7,415 ms; burst durations were 3.38/9.17/6.17 seconds. This is a local development measurement, not a production capacity claim.
+- PostgreSQL `rider_locations` insert+update stats remained 16 before and after the benchmark, confirming no per-ping table writes in this run. Redis used memory was 2,266,608 bytes after the run. The generated JSON report is `work/phase3-location-benchmark-final.json`.
+- Final combined suite: `pytest tests/test_phase1_runtime.py tests/test_phase2_orders_payments.py tests/test_phase3_locations.py -v` => **12 passed, 0 failed in 33.14s** against the running API, PostgreSQL, and Redis. Includes the cleanup/ping race and actual no-nearby dispatch assertions. API health returned `{"status":"ok"}` and `/docs` returned HTTP 200 after rebuild.
+- Phase 3 is complete and verified. Stop here and wait for explicit approval before Phase 4.
+- Known limitation: Redis holds live location state; this phase does not add periodic PostgreSQL snapshots. Redis persistence/backup and operational monitoring need production configuration. The benchmark uses a local single API container and must not be extrapolated to production traffic.
 
 ## Known scope limits
 
-Current dispatch uses Redis Streams rather than Celery; support is deterministic rather than LLM-backed; no real concurrency integration suite or Railway deployment has been verified. These remain explicit later-phase work.
+Current dispatch uses Redis Streams rather than Celery; support is deterministic rather than LLM-backed; Railway deployment has not been verified. These remain explicit later-phase work.

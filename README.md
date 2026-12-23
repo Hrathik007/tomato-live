@@ -15,7 +15,7 @@ The API is at `http://localhost:8000`; interactive OpenAPI is at [`/docs`](http:
 
 For local Python development, create `.venv` with Python 3.12, activate it, then run `python -m pip install -e '.[dev]'`. The Compose API and worker override database/Redis hostnames to `postgres` and `redis`; host-run Python uses the localhost URLs from `.env.example`.
 
-Run the real PostgreSQL/Redis integration checks against the running Compose stack with `source .venv/bin/activate && pytest tests/test_phase1_runtime.py tests/test_phase2_orders_payments.py -v`. These checks require the evaluation hook to be enabled in `.env`.
+Run the real PostgreSQL/Redis integration checks against the running Compose stack with `source .venv/bin/activate && pytest tests/test_phase1_runtime.py tests/test_phase2_orders_payments.py tests/test_phase3_locations.py -v`. These checks require the evaluation hook to be enabled in `.env`.
 
 ### Test actors and login tokens
 
@@ -51,14 +51,14 @@ The service rejects bad signatures, timestamps outside the configured tolerance 
 1. A customer creates an order using `POST /api/orders` with `Idempotency-Key`. The order starts `PLACED` with pending payment.
 2. A valid payment webhook marks payment successful but leaves the order `PLACED`. The restaurant explicitly changes it to `ACCEPTED` and then `READY` with `POST /api/orders/{id}/status`.
 3. The READY transition and `dispatch.ready` outbox row commit together. The worker relays outbox rows to Redis Streams, then selects the nearest online rider with capacity and creates a 30-second offer. The rider can inspect offers and accept one. On timeout, dispatch excludes that rider and offers the order to the next candidate.
-4. Riders send `POST /api/riders/{id}/location` pings (typically every five seconds). Customers subscribe with `GET /api/orders/{id}/track` using `Accept: text/event-stream` and a Bearer JWT. Events include order snapshots, state, rider coordinates and a straight-line ETA estimate.
+4. Riders send `POST /api/riders/{id}/location` pings (typically every five seconds). The API atomically updates current location and freshness in Redis without writing PostgreSQL per ping. Customers subscribe with `GET /api/orders/{id}/track` using `Accept: text/event-stream` and a Bearer JWT. Events include an order snapshot, current rider coordinates and a straight-line ETA estimate.
 5. The assigned rider advances the order through `PICKED_UP` and `DELIVERED`.
 
 All error responses use `{"error":{"code":"...","message":"...","details":...}}`. `/health` checks PostgreSQL and Redis. Support answers at `POST /api/support/ask` use the persisted order and location through the named `fetch_order` and `classify_delay` tool functions. They return a grounded answer or say when data is missing; there is no live LLM dependency. Admin ops can read `/api/admin/delays/classify`.
 
 ## Feature status
 
-- Implemented: JWT bearer auth and customer/restaurant/rider/admin role checks; request validation; legal order state transitions; customer-scoped, request-hash idempotency; signed, conflict-detecting payment event replay protection; transactional outbox to Redis Streams; latest-location storage and Redis GEO radius queries; offline exclusion after 60 seconds; queued dispatch with 30-second expiring offers; capacity checks serialized on the rider row; SSE tracking with ETA; grounded customer support and ops delay classification; OpenAPI docs.
+- Implemented: JWT bearer auth and customer/restaurant/rider/admin role checks; request validation; legal order state transitions; customer-scoped, request-hash idempotency; signed, conflict-detecting payment event replay protection; transactional outbox to Redis Streams; atomic Redis GEO/current-location/last-seen updates; stale rider exclusion after 60 seconds; bounded nearest-first dispatch with batch capacity reads; queued dispatch with 30-second expiring offers; capacity checks serialized on rider rows; SSE tracking with ETA; grounded customer support and ops delay classification; OpenAPI docs.
 - Deployment: Docker Compose provides PostgreSQL, Redis, API, and an independent dispatch worker. Alembic owns schema versioning.
 - Simulator: `python scripts/simulate.py` creates 200 paid orders, 100 riders and sends moving rider pings. It is a load/demo harness, not a benchmark report.
 - Challenge hook: `POST /api/eval/actors` must be enabled with `ENABLE_EVAL_HOOKS=true` in the challenge deployment.
@@ -67,7 +67,8 @@ All error responses use `{"error":{"code":"...","message":"...","details":...}}`
 
 - Phase 1 and 2 integration suites run against the local Docker Compose PostgreSQL and Redis services. Latest results are recorded in `IMPLEMENTATION_PLAN.md` and `AI_USAGE.md`.
 - `docker compose up --build` applies Alembic migrations before API startup; `/health` checks PostgreSQL and Redis, and `/docs` exposes OpenAPI.
-- Latest combined Phase 1+2 run: 7 passed, 0 failed in 5.49s. Phase 2 tests exercise concurrent idempotency, webhook replay, status locking, access control, and the outbox/worker handoff against real PostgreSQL and Redis.
+- Latest combined Phase 1+2+3 run: 12 passed, 0 failed in 33.14s against real PostgreSQL and Redis. It covers concurrent idempotency and webhook replay, dispatch capacity/online checks, location races and cleanup, HTTP authorization/validation, and the Redis outage path.
+- Phase 3 benchmark harness: `python scripts/benchmark_locations.py --duration-seconds 15 --interval-seconds 5 --concurrency 100 --output work/phase3-location-benchmark-final.json`. One local run sent 300 pings across 100 riders with 299 HTTP 200 responses and 1 disconnected request (p50 498 ms, p95 773 ms), and 3,000 pings across 1,000 riders with all HTTP 200 responses (p50 3,638 ms, p95 6,569 ms). Location-table PostgreSQL insert/update statistics were unchanged at 16; Redis memory was 2,266,608 bytes after the run. The 1,000-rider burst durations reached 9.17 seconds, so this local single-container result does not demonstrate sustained production capacity at the five-second target.
 
 ## AI usage log
 

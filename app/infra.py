@@ -8,6 +8,11 @@ redis = Redis.from_url(settings.redis_url, decode_responses=True)
 DISPATCH_STREAM = "tomato:dispatch"
 TRACK_CHANNEL_PREFIX = "tomato:track:"
 RIDER_GEO_KEY = "tomato:riders:geo"
+RIDER_LAST_SEEN_KEY = "tomato:riders:last_seen"
+
+
+def location_key(rider_id: str) -> str:
+    return f"tomato:rider:{rider_id}:location"
 
 
 def enqueue_dispatch(order_id: str) -> None:

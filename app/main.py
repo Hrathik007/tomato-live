@@ -21,9 +21,11 @@ from app.auth import current_actor, issue_token, require_roles
 from app.config import settings
 from app.db import Base, engine, get_db, SessionLocal
 from app.dispatch import active_load, eta_minutes, location_is_online
-from app.infra import RIDER_GEO_KEY, TRACK_CHANNEL_PREFIX, enqueue_dispatch, publish_order_event, redis
+from app.infra import TRACK_CHANNEL_PREFIX, enqueue_dispatch, publish_order_event, redis
+from app.location import get_location, is_online, update_location
 from app.models import (Actor, IdempotencyKey, Offer, Order, OrderEvent, OrderStatus, OutboxEvent,
-                        PaymentEvent, RiderLocation, Role, utcnow)
+                        PaymentEvent, Role, utcnow)
+from redis.exceptions import RedisError
 from app.schemas import EvalActors, LocationPing, OrderCreate, StatusChange, SupportAsk
 
 logging.basicConfig(level=logging.INFO)
@@ -62,6 +64,15 @@ async def unexpected_error(_request: Request, exc: Exception):
     log.exception("unhandled request error", exc_info=exc)
     return JSONResponse(status_code=500, content={"error": {
         "code": "internal_error", "message": "An unexpected error occurred", "details": None}})
+
+
+@app.exception_handler(RedisError)
+async def redis_error(_request: Request, exc: RedisError):
+    log.exception("Redis request failed", exc_info=exc)
+    from fastapi.responses import JSONResponse
+    return JSONResponse(status_code=503, content={"error": {
+        "code": "service_unavailable", "message": "Location service is temporarily unavailable",
+        "details": None}})
 
 
 @app.exception_handler(RequestValidationError)
@@ -116,7 +127,7 @@ def eval_actors(body: EvalActors, db: Annotated[Session, Depends(get_db)]):
             item = {"id": actor.id, "token": issue_token(actor)}
             if role == Role.rider:
                 item["capacity"] = actor.capacity
-                redis.geoadd(RIDER_GEO_KEY, (body.near.lng, body.near.lat, actor.id))
+                update_location(actor.id, body.near.lat, body.near.lng)
             output[role.value + "s" if role != Role.restaurant else "restaurants"].append(item)
     db.commit()
     return output
@@ -278,23 +289,15 @@ def rider_location(rider_id: str, body: LocationPing,
                    db: Annotated[Session, Depends(get_db)]):
     if actor.id != rider_id:
         raise HTTPException(403, "Rider can only update their own location")
-    row = db.get(RiderLocation, rider_id)
-    now = utcnow()
-    if row is None:
-        row = RiderLocation(rider_id=rider_id, latitude=body.lat, longitude=body.lng,
-                            heading=body.heading, updated_at=now)
-        db.add(row)
-    else:
-        row.latitude, row.longitude, row.heading, row.updated_at = body.lat, body.lng, body.heading, now
-    db.commit()
-    redis.geoadd(RIDER_GEO_KEY, (body.lng, body.lat, rider_id))
+    location = update_location(rider_id, body.lat, body.lng, body.heading)
+    now = location.updated_at
     orders = db.scalars(select(Order).where(Order.rider_id == rider_id,
                          Order.status.in_([OrderStatus.ACCEPTED, OrderStatus.READY,
                                            OrderStatus.PICKED_UP])))
     for order in orders:
         publish_order_event(order.id, {"type": "location", "rider_id": rider_id,
             "location": {"lat": body.lat, "lng": body.lng, "heading": body.heading},
-            "eta_minutes": eta_minutes(order, row), "at": now.isoformat()})
+            "eta_minutes": eta_minutes(order, location), "at": now.isoformat()})
     return {"rider_id": rider_id, "updated_at": now.isoformat()}
 
 
@@ -334,6 +337,16 @@ def accept_offer(rider_id: str, offer_id: str,
         offer.state, offer.responded_at = "stale", now
         db.commit()
         raise HTTPException(409, "Order is no longer available")
+    try:
+        location = get_location(rider_id)
+    except RedisError:
+        db.rollback()
+        raise HTTPException(503, "Location service is temporarily unavailable")
+    if not is_online(location):
+        offer.state, offer.responded_at = "offline", now
+        db.commit()
+        enqueue_dispatch(order.id)
+        raise HTTPException(409, "Rider location is stale")
     if active_load(db, rider_id) > rider.capacity:
         offer.state, offer.responded_at = "capacity", now
         db.commit()
@@ -368,7 +381,7 @@ async def track_order(order_id: str, request: Request,
     order = db.get(Order, order_id)
     if not order or not can_read_order(actor, order):
         raise HTTPException(404, "Order not found")
-    rider_location = db.get(RiderLocation, order.rider_id) if order.rider_id else None
+    rider_location = get_location(order.rider_id)
     if not location_is_online(rider_location):
         rider_location = None
     initial = {"type": "snapshot", "order": order_json(order),
@@ -405,7 +418,7 @@ def support_ask(body: SupportAsk, actor: Annotated[Actor, Depends(current_actor)
     if not order or not can_read_order(actor, order):
         return {"answer": "I could not find an order I can access. Please check the order ID.",
                 "order_id": body.order_id, "grounded": True}
-    location = db.get(RiderLocation, order.rider_id) if order.rider_id else None
+    location = get_location(order.rider_id)
     if not location_is_online(location):
         location = None
     eta = eta_minutes(order, location)
@@ -447,7 +460,7 @@ def delay_classification(actor: Annotated[Actor, Depends(require_roles(Role.admi
             counts["payment_wait"] += 1
         elif order.status == OrderStatus.READY and not order.rider_id:
             counts["dispatch_wait"] += 1
-        elif order.rider_id and not location_is_online(db.get(RiderLocation, order.rider_id)):
+        elif order.rider_id and not location_is_online(get_location(order.rider_id)):
             counts["rider_location_missing"] += 1
         elif order.status in {OrderStatus.PICKED_UP, OrderStatus.ACCEPTED, OrderStatus.READY}:
             counts["in_progress"] += 1

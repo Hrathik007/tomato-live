@@ -9,6 +9,8 @@ from sqlalchemy import exists, or_, select
 from app.db import SessionLocal
 from app.dispatch import expire_offers, make_offer
 from app.infra import DISPATCH_STREAM, redis
+from app.location import cleanup_stale_locations
+from app.config import settings
 from app.models import Offer, Order, OrderStatus, OutboxEvent
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -52,8 +54,15 @@ def relay_outbox(limit=100):
 def run():
     ensure_group()
     logging.info("dispatch worker started")
+    last_location_cleanup = 0.0
     while True:
         try:
+            now_monotonic = time.monotonic()
+            if now_monotonic - last_location_cleanup >= settings.location_cleanup_interval_seconds:
+                removed = cleanup_stale_locations()
+                if removed:
+                    logging.info("removed %d stale rider locations", removed)
+                last_location_cleanup = now_monotonic
             relay_outbox()
             with SessionLocal() as db:
                 expire_offers(db)
