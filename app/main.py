@@ -591,41 +591,14 @@ async def track_order(order_id: str, request: Request,
 @app.post("/api/support/ask")
 def support_ask(body: SupportAsk, actor: Annotated[Actor, Depends(current_actor)],
                 db: Annotated[Session, Depends(get_db)]):
-    # Tool calls return persisted facts; response wording cannot create a status.
-    from app.support_tools import fetch_order, classify_delay
-    snapshot = fetch_order(db, body.order_id)
-    order = db.get(Order, body.order_id) if snapshot else None
+    from app.ai.agent import answer_support
+    order = db.get(Order, body.order_id)
     if not order or not can_read_order(actor, order):
-        return {"answer": "I could not find an order I can access. Please check the order ID.",
-                "order_id": body.order_id, "grounded": True}
-    location = get_location(order.rider_id)
-    if not location_is_online(location):
-        location = None
-    restaurant = db.get(Actor, order.restaurant_id)
-    eta = eta_minutes(order, location, restaurant)
-    question = body.question.lower()
-    if "late" in question or "delay" in question:
-        reason = classify_delay(order, location, eta)
-        answer = {
-            "completed": f"The order is {order.status.value.lower()}; the live system has no active delay to explain.",
-            "payment_wait": "The order is waiting for payment confirmation. I do not have evidence of another delay reason.",
-            "dispatch_wait": "The food is ready and dispatch is looking for an available nearby rider.",
-            "rider_location_missing": "A rider is assigned, but their location has not arrived yet, so I cannot estimate the delay.",
-            "route_eta": f"The rider is assigned and the current route estimate is about {eta} minutes.",
-            "insufficient_data": f"The latest recorded status is {order.status.value}; there is not enough live data to identify a delay reason.",
-        }[reason]
-    elif "where" in question or "status" in question or "order" in question:
-        answer = f"Your order is {order.status.value.lower().replace('_', ' ')}."
-        if order.rider_id and location:
-            answer += f" The rider's last location was {float(location.latitude):.5f}, {float(location.longitude):.5f}; ETA is about {eta} minutes."
-        elif order.rider_id:
-            answer += " A rider is assigned, but no recent location is available."
-        elif order.status == OrderStatus.READY:
-            answer += " Dispatch is finding an available rider."
-    else:
-        answer = "I can answer where an order is or explain a delay. Ask about this order's status or timing."
-    return {"answer": answer, "order_id": order.id, "status": order.status.value,
-            "eta_minutes": eta, "grounded": True}
+        raise HTTPException(404, "Order not found")
+    actor_context = {"actor_id": actor.id, "actor_role": actor.role.value}
+    # Release the request's PostgreSQL connection before any provider network call.
+    db.close()
+    return answer_support(order_id=body.order_id, question=body.question, **actor_context)
 
 
 @app.get("/api/admin/delays/classify")

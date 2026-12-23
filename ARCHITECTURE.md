@@ -69,12 +69,50 @@ The initial `snapshot` contains order state, restaurant and delivery coordinates
 
 The optional `GET /tracking-demo` page uses a same-origin `fetch` stream so the browser can send Authorization headers. It holds the supplied token in memory only and is not part of the API's authentication model.
 
+## Grounded AI support and delay classification
+
+`POST /api/support/ask` first authenticates the Bearer token and authorizes the order with the same resource policy as order reads. The handler closes its request database session before calling the provider. `app/ai/agent.py` uses the OpenAI-compatible Chat Completions endpoint with native function tools, a bounded timeout, and a bounded tool-call loop. The Gemini default is `gemini-3.5-flash-lite`; configure `AI_BASE_URL` and `AI_MODEL` to override it.
+
+The model receives only the question, authorized order ID, and the selected backend tool results. It does not receive JWTs, customer names/contact details, delivery addresses, SQL, or direct database/Redis access. `app/ai/tools.py` allowlists five functions and validates strict JSON arguments. Every tool independently reloads the actor and order and verifies their relationship. The tool schema restricts `order_id` to the server-bound UUID; a mismatched or extra argument is rejected. Tools use short PostgreSQL sessions and read rider freshness from Redis and ETA from `app/eta.py`.
+
+For the OpenAI provider, the model's final output must be structured JSON containing an allowed intent and claims that exactly match retrieved scalar facts. Gemini's compatible path stops after the native tool-selection turn and executes that relevant, allowlisted tool; it does not spend another slow model round-trip on wording. The API does not return free-form model prose: it renders critical customer text from validated intent and current tool results. The response preserves the prior `answer`, `order_id`, `status`, `eta_minutes`, and `grounded` fields and adds facts, classification, tool names, and `response_source` metadata. This deliberately trades stylistic variation for predictable status, ETA, and location statements. A response source of `llm_tool_call` means the model selected a relevant tool that was successfully executed; `deterministic_fallback` means local tools rendered the response because AI was disabled, unconfigured, unavailable, malformed, or rejected by validation.
+
+```mermaid
+sequenceDiagram
+  participant C as Customer
+  participant A as FastAPI support endpoint
+  participant L as OpenAI-compatible model
+  participant T as Authorized backend tools
+  participant P as PostgreSQL
+  participant R as Redis
+  C->>A: JWT + order_id + question
+  A->>P: Verify order ownership
+  A->>A: Close request DB session
+  A->>L: Question + bound order ID + tool schemas
+  L-->>A: Native function call + strict arguments
+  A->>T: Allowlisted tool with server-bound actor/order
+  T->>P: Reauthorize and read order/timeline/assignments/offers
+  T->>R: Read latest rider location when needed
+  T-->>A: Sanitized structured facts
+  opt Provider requires a claim-validation turn
+    A->>L: Sanitized tool facts
+    L-->>A: Allowed intent + fact claims
+    A->>A: Validate claims against facts
+  end
+  A->>A: Render critical text from validated facts
+  A-->>C: Grounded response + source metadata
+```
+
+`app/ai/delay_classifier.py` uses configurable elapsed-time thresholds and actual order, status-event, assignment, offer-expiry, and rider-location evidence. It distinguishes PAYMENT_PENDING, RESTAURANT_ACCEPTANCE_DELAY, RESTAURANT_PREPARATION_DELAY, NO_RIDER_AVAILABLE, OFFER_TIMEOUT, RIDER_OFFLINE, PICKUP_DELAY, DELIVERY_DELAY, ON_TRACK, and UNKNOWN. Each result includes evidence, relevant timestamps, and classification time. READY alone is not evidence of no riders; dispatch attempts and offer history are checked. No traffic/weather reason is produced without data. The existing admin `GET /api/admin/delays/classify` endpoint and response shape remain intact.
+
+When provider use is unavailable, the same authorized data tools execute a deterministic fallback. Provider errors and malformed outputs are mapped to non-sensitive reason codes and are not logged with response bodies or API keys. `AI_ENABLED` defaults to false. The local Gemini verification used `gemini-3.5-flash-lite` through the OpenAI-compatible endpoint and is recorded with sanitized results in `work/gemini-live-verification.json`; a closed-port provider-failure check is recorded in `work/gemini-fallback-verification.json`. The API key stays in ignored `.env`, and provider errors are not logged with response bodies or credentials. `scripts/demo_support.py` creates local order scenarios and writes a sanitized JSON report without tokens.
+
 ## Trade-offs and next steps
 
 - PostgreSQL row locks and constraints are the source of truth for assignment; Redis is never trusted to enforce rider capacity. This supports multiple API and worker processes.
 - A single latest-location row limits write amplification and storage for 5-second pings. Redis GEO has one member per rider; stale members are filtered using PostgreSQL time and can be pruned by a maintenance job.
 - Redis Pub/Sub prioritizes low-latency tracking; missed events are repaired on reconnect by the snapshot, not replayed from a durable log.
 - Payments are a mock signed webhook, not a real payment provider. Production requires provider credentials and reconciliation.
-- The customer support tools use deterministic rules to keep status factual. A model can later phrase tool results, but it must not set or infer order state.
+- Customer support uses native function calls for tool selection and verified facts; the server renders critical text deterministically and falls back to the same tools when provider calls fail.
 - Batching and surge pricing are deliberately omitted so assignment/capacity invariants stay clear for the challenge walkthrough.
 

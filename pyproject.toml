@@ -17,10 +17,11 @@ dependencies = [
   "pydantic-settings>=2.7,<3",
   "PyJWT>=2.10,<3",
   "alembic>=1.14,<2",
+  "httpx>=0.28,<1",
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.3,<9", "httpx>=0.28,<1"]
+dev = ["pytest>=8.3,<9"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

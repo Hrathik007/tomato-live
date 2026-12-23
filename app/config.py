@@ -28,6 +28,19 @@ class Settings(BaseSettings):
     eta_minimum_seconds: int = Field(default=60, ge=0)
     sse_heartbeat_seconds: int = Field(default=15, ge=1)
     sse_event_queue_size: int = Field(default=64, ge=1)
+    ai_enabled: bool = False
+    ai_provider: str = "openai_compatible"
+    ai_api_key: str | None = None
+    ai_base_url: str = "https://generativelanguage.googleapis.com/v1beta/openai"
+    ai_model: str = "gemini-3.5-flash-lite"
+    ai_timeout_seconds: float = Field(default=12.0, gt=0, le=60)
+    ai_max_tool_rounds: int = Field(default=4, ge=1, le=8)
+    payment_delay_threshold_seconds: int = Field(default=300, ge=1)
+    restaurant_acceptance_delay_seconds: int = Field(default=300, ge=1)
+    preparation_delay_threshold_seconds: int = Field(default=1800, ge=1)
+    no_rider_delay_threshold_seconds: int = Field(default=120, ge=1)
+    pickup_delay_threshold_seconds: int = Field(default=600, ge=1)
+    delivery_delay_threshold_seconds: int = Field(default=1200, ge=1)
     app_env: str = "development"
 
 

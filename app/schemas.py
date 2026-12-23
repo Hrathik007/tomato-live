@@ -23,7 +23,8 @@ class LocationPing(Coordinates):
 
 
 class SupportAsk(BaseModel):
-    order_id: str
+    order_id: str = Field(pattern=(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+                                  r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"))
     question: str = Field(min_length=3, max_length=1000)
 
 

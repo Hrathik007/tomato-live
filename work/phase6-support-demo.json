@@ -1,0 +1,357 @@
+{
+  "environment": "local development only",
+  "live_llm_enabled": false,
+  "scenarios": [
+    {
+      "scenario": "order placed, awaiting payment",
+      "question": "Is my payment confirmed?",
+      "actual_order_state": {
+        "order_id": "472fd7b2-ac7b-4462-a9bd-e675be523e63",
+        "status": "PLACED",
+        "payment_status": "PENDING",
+        "rider_assigned": false
+      },
+      "tools_called": [
+        "get_order_status",
+        "get_rider_location",
+        "get_order_eta",
+        "get_order_timeline",
+        "classify_delay_reason"
+      ],
+      "sanitized_tool_results": {
+        "rider_location": null,
+        "rider_online": false,
+        "eta_seconds": null,
+        "eta_available": false
+      },
+      "answer": "Your order has been placed.",
+      "delay_classification": {
+        "reason_code": "ON_TRACK",
+        "explanation": "Payment is pending, but its configured delay threshold has not elapsed.",
+        "evidence": [
+          {
+            "payment_status": "PENDING",
+            "age_seconds": 0,
+            "threshold_seconds": 300
+          }
+        ],
+        "relevant_timestamps": {
+          "created_at": "2026-12-23T18:03:08.992006+00:00"
+        },
+        "classified_at": "2026-12-23T18:03:09.023075+00:00",
+        "current_stage": "PLACED",
+        "eta_seconds": null,
+        "eta_available": false,
+        "rider_location_fresh": false,
+        "_tool_name": "classify_delay_reason"
+      },
+      "response_source": "deterministic_fallback",
+      "fallback_reason": "ai_disabled"
+    },
+    {
+      "scenario": "restaurant accepted",
+      "question": "Has the restaurant accepted my order?",
+      "actual_order_state": {
+        "order_id": "0adffe95-8fc9-4a51-91d2-b32987739e0a",
+        "status": "ACCEPTED",
+        "payment_status": "PAID",
+        "rider_assigned": false
+      },
+      "tools_called": [
+        "get_order_status",
+        "get_rider_location",
+        "get_order_eta",
+        "get_order_timeline",
+        "classify_delay_reason"
+      ],
+      "sanitized_tool_results": {
+        "rider_location": null,
+        "rider_online": false,
+        "eta_seconds": null,
+        "eta_available": false
+      },
+      "answer": "Your order has been accepted by the restaurant.",
+      "delay_classification": {
+        "reason_code": "ON_TRACK",
+        "explanation": "The restaurant is preparing the order within the configured threshold.",
+        "evidence": [
+          {
+            "accepted_at": "2026-12-23T18:03:09.042644+00:00",
+            "age_seconds": 0,
+            "threshold_seconds": 1800
+          }
+        ],
+        "relevant_timestamps": {
+          "created_at": "2026-12-23T18:03:09.028053+00:00",
+          "accepted_at": "2026-12-23T18:03:09.042644+00:00",
+          "payment_confirmed_at": "2026-12-23T18:03:09.036520+00:00"
+        },
+        "classified_at": "2026-12-23T18:03:09.073093+00:00",
+        "current_stage": "ACCEPTED",
+        "eta_seconds": null,
+        "eta_available": false,
+        "rider_location_fresh": false,
+        "_tool_name": "classify_delay_reason"
+      },
+      "response_source": "deterministic_fallback",
+      "fallback_reason": "ai_disabled"
+    },
+    {
+      "scenario": "ready, no rider assigned",
+      "question": "Why has my ready order not been assigned?",
+      "actual_order_state": {
+        "order_id": "fd36c49c-cff3-4632-a8a2-1639f9557a5b",
+        "status": "READY",
+        "payment_status": "PAID",
+        "rider_assigned": false
+      },
+      "tools_called": [
+        "get_order_status",
+        "get_rider_location",
+        "get_order_eta",
+        "get_order_timeline",
+        "classify_delay_reason"
+      ],
+      "sanitized_tool_results": {
+        "rider_location": null,
+        "rider_online": false,
+        "eta_seconds": null,
+        "eta_available": false
+      },
+      "answer": "The ready order is in dispatch; available capacity has not been disproved.",
+      "delay_classification": {
+        "reason_code": "ON_TRACK",
+        "explanation": "The ready order is in dispatch; available capacity has not been disproved.",
+        "evidence": [
+          {
+            "dispatch_state": "queued",
+            "dispatch_attempts": 0,
+            "active_offers": 0,
+            "age_seconds": 0
+          }
+        ],
+        "relevant_timestamps": {
+          "created_at": "2026-12-23T18:03:09.078774+00:00",
+          "accepted_at": "2026-12-23T18:03:09.091463+00:00",
+          "ready_at": "2026-12-23T18:03:09.098454+00:00",
+          "payment_confirmed_at": "2026-12-23T18:03:09.085964+00:00"
+        },
+        "classified_at": "2026-12-23T18:03:09.127931+00:00",
+        "current_stage": "READY",
+        "eta_seconds": null,
+        "eta_available": false,
+        "rider_location_fresh": false,
+        "_tool_name": "classify_delay_reason"
+      },
+      "response_source": "deterministic_fallback",
+      "fallback_reason": "ai_disabled"
+    },
+    {
+      "scenario": "rider assigned and travelling to restaurant",
+      "question": "Where is my rider and is the rider online?",
+      "actual_order_state": {
+        "order_id": "15da9090-1f12-47ad-bb53-3db359bed6ac",
+        "status": "READY",
+        "payment_status": "PAID",
+        "rider_assigned": true
+      },
+      "tools_called": [
+        "get_order_status",
+        "get_rider_location",
+        "get_order_eta",
+        "get_order_timeline",
+        "classify_delay_reason"
+      ],
+      "sanitized_tool_results": {
+        "rider_location": {
+          "lat": 33.204899999999995,
+          "lng": 169.62400000000002
+        },
+        "rider_online": true,
+        "eta_seconds": 398,
+        "eta_available": true
+      },
+      "answer": "Your rider is online near 33.20490, 169.62400. The location was last seen at 2026-12-23T18:03:10.239000+00:00.",
+      "delay_classification": {
+        "reason_code": "ON_TRACK",
+        "explanation": "The order is ready and the assigned rider is within the pickup threshold.",
+        "evidence": [
+          {
+            "assigned_at": "2026-12-23T18:03:10.227591+00:00",
+            "age_seconds": 0,
+            "threshold_seconds": 600
+          }
+        ],
+        "relevant_timestamps": {
+          "created_at": "2026-12-23T18:03:09.133853+00:00",
+          "accepted_at": "2026-12-23T18:03:09.147503+00:00",
+          "ready_at": "2026-12-23T18:03:09.153692+00:00",
+          "payment_confirmed_at": "2026-12-23T18:03:09.141045+00:00",
+          "rider_assigned_at": "2026-12-23T18:03:10.227591+00:00"
+        },
+        "classified_at": "2026-12-23T18:03:10.275105+00:00",
+        "current_stage": "READY",
+        "eta_seconds": 398,
+        "eta_available": true,
+        "rider_location_fresh": true,
+        "_tool_name": "classify_delay_reason"
+      },
+      "response_source": "deterministic_fallback",
+      "fallback_reason": "ai_disabled"
+    },
+    {
+      "scenario": "food picked up and travelling to customer",
+      "question": "Has my food been picked up?",
+      "actual_order_state": {
+        "order_id": "15da9090-1f12-47ad-bb53-3db359bed6ac",
+        "status": "PICKED_UP",
+        "payment_status": "PAID",
+        "rider_assigned": true
+      },
+      "tools_called": [
+        "get_order_status",
+        "get_rider_location",
+        "get_order_eta",
+        "get_order_timeline",
+        "classify_delay_reason"
+      ],
+      "sanitized_tool_results": {
+        "rider_location": {
+          "lat": 33.204899999999995,
+          "lng": 169.62400000000002
+        },
+        "rider_online": true,
+        "eta_seconds": 98,
+        "eta_available": true
+      },
+      "answer": "Your order has been picked up.",
+      "delay_classification": {
+        "reason_code": "ON_TRACK",
+        "explanation": "The picked-up order is within the configured delivery threshold.",
+        "evidence": [
+          {
+            "picked_up_at": "2026-12-23T18:03:10.280315+00:00",
+            "age_seconds": 0,
+            "threshold_seconds": 1200,
+            "eta_seconds": 98
+          }
+        ],
+        "relevant_timestamps": {
+          "created_at": "2026-12-23T18:03:09.133853+00:00",
+          "accepted_at": "2026-12-23T18:03:09.147503+00:00",
+          "ready_at": "2026-12-23T18:03:09.153692+00:00",
+          "picked_up_at": "2026-12-23T18:03:10.280315+00:00",
+          "payment_confirmed_at": "2026-12-23T18:03:09.141045+00:00",
+          "rider_assigned_at": "2026-12-23T18:03:10.227591+00:00"
+        },
+        "classified_at": "2026-12-23T18:03:10.313922+00:00",
+        "current_stage": "PICKED_UP",
+        "eta_seconds": 98,
+        "eta_available": true,
+        "rider_location_fresh": true,
+        "_tool_name": "classify_delay_reason"
+      },
+      "response_source": "deterministic_fallback",
+      "fallback_reason": "ai_disabled"
+    },
+    {
+      "scenario": "rider offline after stale-location timeout",
+      "question": "Is my rider online?",
+      "actual_order_state": {
+        "order_id": "15da9090-1f12-47ad-bb53-3db359bed6ac",
+        "status": "PICKED_UP",
+        "payment_status": "PAID",
+        "rider_assigned": true
+      },
+      "tools_called": [
+        "get_order_status",
+        "get_rider_location",
+        "get_order_eta",
+        "get_order_timeline",
+        "classify_delay_reason"
+      ],
+      "sanitized_tool_results": {
+        "rider_location": null,
+        "rider_online": false,
+        "eta_seconds": null,
+        "eta_available": false
+      },
+      "answer": "A rider is assigned, but a fresh rider location is unavailable.",
+      "delay_classification": {
+        "reason_code": "RIDER_OFFLINE",
+        "explanation": "The dispatch worker recorded the assigned rider going offline.",
+        "evidence": [
+          {
+            "offline_event_at": "2026-12-23T18:04:18.159199+00:00"
+          }
+        ],
+        "relevant_timestamps": {
+          "created_at": "2026-12-23T18:03:09.133853+00:00",
+          "accepted_at": "2026-12-23T18:03:09.147503+00:00",
+          "ready_at": "2026-12-23T18:03:09.153692+00:00",
+          "picked_up_at": "2026-12-23T18:03:10.280315+00:00",
+          "payment_confirmed_at": "2026-12-23T18:03:09.141045+00:00",
+          "rider_assigned_at": "2026-12-23T18:03:10.227591+00:00"
+        },
+        "classified_at": "2026-12-23T18:04:30.383452+00:00",
+        "current_stage": "PICKED_UP",
+        "eta_seconds": null,
+        "eta_available": false,
+        "rider_location_fresh": false,
+        "_tool_name": "classify_delay_reason"
+      },
+      "response_source": "deterministic_fallback",
+      "fallback_reason": "ai_disabled"
+    },
+    {
+      "scenario": "order delivered",
+      "question": "Has my order been delivered?",
+      "actual_order_state": {
+        "order_id": "15da9090-1f12-47ad-bb53-3db359bed6ac",
+        "status": "DELIVERED",
+        "payment_status": "PAID",
+        "rider_assigned": true
+      },
+      "tools_called": [
+        "get_order_status",
+        "get_rider_location",
+        "get_order_eta",
+        "get_order_timeline",
+        "classify_delay_reason"
+      ],
+      "sanitized_tool_results": {
+        "rider_location": null,
+        "rider_online": false,
+        "eta_seconds": 0,
+        "eta_available": true
+      },
+      "answer": "Your order has been delivered.",
+      "delay_classification": {
+        "reason_code": "ON_TRACK",
+        "explanation": "The order is delivered and has no active delivery delay.",
+        "evidence": [
+          {
+            "status": "DELIVERED"
+          }
+        ],
+        "relevant_timestamps": {
+          "created_at": "2026-12-23T18:03:09.133853+00:00",
+          "accepted_at": "2026-12-23T18:03:09.147503+00:00",
+          "ready_at": "2026-12-23T18:03:09.153692+00:00",
+          "picked_up_at": "2026-12-23T18:03:10.280315+00:00",
+          "delivered_at": "2026-12-23T18:04:30.393529+00:00",
+          "payment_confirmed_at": "2026-12-23T18:03:09.141045+00:00",
+          "rider_assigned_at": "2026-12-23T18:03:10.227591+00:00"
+        },
+        "classified_at": "2026-12-23T18:04:30.433068+00:00",
+        "current_stage": "DELIVERED",
+        "eta_seconds": 0,
+        "eta_available": true,
+        "rider_location_fresh": false,
+        "_tool_name": "classify_delay_reason"
+      },
+      "response_source": "deterministic_fallback",
+      "fallback_reason": "ai_disabled"
+    }
+  ]
+}

@@ -168,3 +168,18 @@ PYTHONPATH=. .venv/bin/python scripts/benchmark_tracking.py \
 Both actual runs opened every requested stream, delivered all 4 location and 4 ETA events per connection, and had no failed streams, ping failures or unexpected disconnects. Event delivery p50/p95/p99 was 30/39/41 ms at 100 connections and 66/88/96 ms at 300. PostgreSQL connections stayed at 23 (1 active) during both; Redis subscriber count returned to zero after each run. API container memory was about 82 MiB at 100 and 101 MiB at 300 during the run. See the JSON reports for exact before/during/after readings. These short MacBook/Docker measurements are not production capacity estimates.
 
 Open [`/tracking-demo`](http://localhost:8000/tracking-demo) for the minimal same-origin browser demo. It uses a password-style input for the JWT, stores it only in memory, and sends it in the Authorization header; no credential is embedded in the HTML.
+
+## Phase 6 support walkthrough
+
+Run the sanitized local scenarios against Docker Compose after enabling the evaluation actor hook:
+
+```sh
+PYTHONPATH=. .venv/bin/python scripts/demo_support.py \
+  --output work/phase6-support-demo.json
+```
+
+The demo creates isolated actor/order data, asks support questions while the order is awaiting payment, accepted, READY without an available rider, assigned, picked up, offline, and delivered. It exercises the actual signed payment webhook, order transitions, dispatch, rider location and support HTTP endpoints. The report contains order state, sanitized tool facts, classification, response source, and answer; it omits bearer tokens and provider credentials. The offline case waits for the configured stale-location threshold and cleanup interval.
+
+The live LLM provider is optional and disabled by default. With no configured API key, the expected response source is `deterministic_fallback`; the same live PostgreSQL/Redis tools still ground the answer. The fake-provider integration tests exercise native function selection and validation separately. Before a real provider request, configure `AI_ENABLED`, `AI_API_KEY`, and the chosen compatible endpoint in the ignored `.env` file. Never place the key in a report, curl history, or committed file.
+
+The main walkthrough points are the actor/order reauthorization in `app/ai/tools.py`, the bounded native tool loop and claim checks in `app/ai/agent.py`, and the evidence/threshold logic in `app/ai/delay_classifier.py`. The server intentionally renders critical order text from validated facts rather than returning free-form model statements.

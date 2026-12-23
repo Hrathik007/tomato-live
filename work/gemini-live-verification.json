@@ -1,0 +1,38 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "latency_ms": 5446.3,
+  "http_status": 200,
+  "response_source": "llm_tool_call",
+  "fallback_reason": null,
+  "model_tools_called": [
+    "get_order_status"
+  ],
+  "tools_called": [
+    "get_order_status",
+    "get_rider_location",
+    "get_order_eta",
+    "get_order_timeline",
+    "classify_delay_reason"
+  ],
+  "answer": "Your order has been placed.",
+  "order_id": "a77215fa-e10e-424f-84a5-dc48b698f1bb",
+  "status": "PLACED",
+  "grounded": true,
+  "sanitized_facts": {
+    "payment_status": "PENDING",
+    "rider_assigned": false,
+    "rider_online": false,
+    "rider_location": null,
+    "eta_seconds": null,
+    "eta_available": false
+  },
+  "model_tool_calls": [
+    {
+      "name": "get_order_status",
+      "arguments": {
+        "order_id": "a77215fa-e10e-424f-84a5-dc48b698f1bb"
+      }
+    }
+  ],
+  "standalone_native_tool_call_ms": 2228.0
+}
