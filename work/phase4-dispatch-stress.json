@@ -1,0 +1,63 @@
+{
+  "orders_created": 300,
+  "orders_ready": 300,
+  "orders_assigned": 300,
+  "orders_delivered": 300,
+  "orders_unassigned_ready": 0,
+  "expired_offers": 26,
+  "duplicate_assignment_count": 0,
+  "successful_expired_acceptances": 0,
+  "unauthorized_assignment_count": 0,
+  "capacity_violation_count_after_run": 0,
+  "ready_to_first_offer_latency_ms": {
+    "p50": 510.3835,
+    "p95": 4546.916349999999,
+    "p99": 5295.620249999976
+  },
+  "ready_to_accepted_assignment_latency_ms": {
+    "p50": 1835.04,
+    "p95": 32676.828399999995,
+    "p99": 37408.73027999998
+  },
+  "configured_orders": 300,
+  "generation_window_seconds": 120,
+  "actual_generation_seconds": 119.76,
+  "rider_gps_cadence_seconds": 5,
+  "rider_count": 100,
+  "rider_capacity": 2,
+  "dispatch_latency_observations_ms": {
+    "p50": 492.14,
+    "p95": 1874.638,
+    "p99": 3189.95
+  },
+  "ready_to_first_offer_http_observation_ms": {
+    "p50": 1572.964,
+    "p95": 32175.532,
+    "p99": 37333.037
+  },
+  "ready_to_assignment_http_observation_ms": {
+    "p50": 1922.825,
+    "p95": 32986.72,
+    "p99": 37393.13
+  },
+  "capacity_violation_samples_during_run": 0,
+  "max_capacity_violation_riders_during_run": 0,
+  "http_status_counts": {
+    "200": 14901,
+    "201": 300
+  },
+  "http_exceptions": 1,
+  "http_exception_details": [
+    {
+      "method": "POST",
+      "path": "/api/riders/21645ce0-7789-4455-b1a1-6d9b7a670730/location",
+      "exception": "RemoteProtocolError",
+      "message": "Server disconnected without sending a response."
+    }
+  ],
+  "http_failures_5xx": 0,
+  "queue_pending_summary": "[0,null,null,null]",
+  "worker_recovery": "Validated separately by Phase 4 worker restart/XAUTOCLAIM integration tests.",
+  "environment": "local Docker Compose; not a production capacity claim",
+  "unassigned_order_explanation": "Orders not assigned by the drain deadline had no nearby online rider with capacity, or were still waiting for the bounded retry window; inspect their dispatch_retry_at and offers rows."
+}

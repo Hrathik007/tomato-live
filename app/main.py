@@ -13,7 +13,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -23,8 +23,8 @@ from app.db import Base, engine, get_db, SessionLocal
 from app.dispatch import active_load, eta_minutes, location_is_online
 from app.infra import TRACK_CHANNEL_PREFIX, enqueue_dispatch, publish_order_event, redis
 from app.location import get_location, is_online, update_location
-from app.models import (Actor, IdempotencyKey, Offer, Order, OrderEvent, OrderStatus, OutboxEvent,
-                        PaymentEvent, Role, utcnow)
+from app.models import (Actor, IdempotencyKey, Offer, OfferState, Order, OrderAssignment,
+                        OrderEvent, OrderStatus, OutboxEvent, PaymentEvent, Role, utcnow)
 from redis.exceptions import RedisError
 from app.schemas import EvalActors, LocationPing, OrderCreate, StatusChange, SupportAsk
 
@@ -256,8 +256,9 @@ def change_order_status(order_id: str, body: StatusChange,
         if not allowed:
             raise HTTPException(403, "Cancellation is not allowed for this actor or order stage")
         for offer in db.scalars(select(Offer).where(Offer.order_id == order.id,
-                                              Offer.state == "pending")):
-            offer.state, offer.responded_at = "cancelled", utcnow()
+                                              Offer.state == OfferState.PENDING.value)):
+            offer.state, offer.responded_at = OfferState.CANCELLED.value, utcnow()
+            offer.resolution_reason = "order_cancelled"
     elif next_status in {OrderStatus.ACCEPTED, OrderStatus.READY}:
         if actor.role != Role.restaurant or actor.id != order.restaurant_id:
             raise HTTPException(403, "Only the order restaurant can update this status")
@@ -271,6 +272,13 @@ def change_order_status(order_id: str, body: StatusChange,
             raise HTTPException(403, "Only the assigned rider can deliver this order")
     order.status = next_status
     order.updated_at = utcnow()
+    if next_status in {OrderStatus.DELIVERED, OrderStatus.CANCELLED}:
+        assignment = db.scalar(select(OrderAssignment).where(
+            OrderAssignment.order_id == order.id,
+            OrderAssignment.released_at.is_(None)).with_for_update())
+        if assignment:
+            assignment.released_at = db.scalar(select(func.clock_timestamp()))
+            assignment.release_reason = next_status.value.lower()
     if next_status == OrderStatus.READY:
         order.dispatch_state = "queued"
         order.dispatch_retry_at = None
@@ -306,9 +314,10 @@ def list_offers(rider_id: str, actor: Annotated[Actor, Depends(require_roles(Rol
                 db: Annotated[Session, Depends(get_db)]):
     if actor.id != rider_id:
         raise HTTPException(403, "Rider can only view their own offers")
-    now = utcnow()
-    offers = db.scalars(select(Offer).where(Offer.rider_id == rider_id,
-                           Offer.state == "pending", Offer.expires_at > now).order_by(Offer.created_at))
+    offers = db.scalars(select(Offer).join(Order, Order.id == Offer.order_id).where(
+        Offer.rider_id == rider_id, Offer.state == OfferState.PENDING.value,
+        Offer.expires_at > func.clock_timestamp(), Order.status == OrderStatus.READY,
+        Order.rider_id.is_(None)).order_by(Offer.created_at))
     return {"offers": [{"offer_id": offer.id, "order_id": offer.order_id} for offer in offers]}
 
 
@@ -323,18 +332,26 @@ def accept_offer(rider_id: str, offer_id: str,
         raise HTTPException(404, "Offer not found")
     # All dispatch paths lock order -> offer -> rider, avoiding a lock-order cycle
     # between offer acceptance and a worker creating the next offer.
-    order = db.scalar(select(Order).where(Order.id == offer_ref.order_id).with_for_update())
-    offer = db.scalar(select(Offer).where(Offer.id == offer_id).with_for_update())
-    rider = db.scalar(select(Actor).where(Actor.id == rider_id).with_for_update())
-    now = utcnow()
-    if offer.state != "pending" or offer.expires_at <= now:
-        if offer.state == "pending":
-            offer.state, offer.responded_at = "expired", now
+    order = db.scalar(select(Order).where(Order.id == offer_ref.order_id).with_for_update()
+                      .execution_options(populate_existing=True))
+    offer = db.scalar(select(Offer).where(Offer.id == offer_id).with_for_update()
+                      .execution_options(populate_existing=True))
+    rider = db.scalar(select(Actor).where(Actor.id == rider_id).with_for_update()
+                      .execution_options(populate_existing=True))
+    now = db.scalar(select(func.clock_timestamp()))
+    if offer.state == OfferState.ACCEPTED.value and order and order.rider_id == rider_id:
+        # Idempotent replay: assignment and capacity are already committed.
+        return {"accepted": True, "order_id": order.id, "rider_id": rider_id}
+    if offer.state != OfferState.PENDING.value or offer.expires_at <= now:
+        if offer.state == OfferState.PENDING.value:
+            offer.state, offer.responded_at = OfferState.EXPIRED.value, now
+            offer.resolution_reason = "timeout"
             db.commit()
-            enqueue_dispatch(offer.order_id)
+            enqueue_dispatch(offer.order_id, retry=True)
         raise HTTPException(409, "Offer expired or already answered")
     if not order or order.status != OrderStatus.READY or order.rider_id:
-        offer.state, offer.responded_at = "stale", now
+        offer.state, offer.responded_at = OfferState.CANCELLED.value, now
+        offer.resolution_reason = "order_unavailable"
         db.commit()
         raise HTTPException(409, "Order is no longer available")
     try:
@@ -343,25 +360,30 @@ def accept_offer(rider_id: str, offer_id: str,
         db.rollback()
         raise HTTPException(503, "Location service is temporarily unavailable")
     if not is_online(location):
-        offer.state, offer.responded_at = "offline", now
+        offer.state, offer.responded_at = OfferState.CANCELLED.value, now
+        offer.resolution_reason = "rider_offline"
         db.commit()
-        enqueue_dispatch(order.id)
+        enqueue_dispatch(order.id, retry=True)
         raise HTTPException(409, "Rider location is stale")
     if active_load(db, rider_id) > rider.capacity:
-        offer.state, offer.responded_at = "capacity", now
+        offer.state, offer.responded_at = OfferState.CANCELLED.value, now
+        offer.resolution_reason = "capacity_full"
         db.commit()
-        enqueue_dispatch(order.id)
+        enqueue_dispatch(order.id, retry=True)
         raise HTTPException(409, "Rider capacity is full")
     order.rider_id = rider_id
     order.dispatch_state = "assigned"
-    offer.state, offer.responded_at = "accepted", now
+    offer.state, offer.responded_at = OfferState.ACCEPTED.value, now
     # Mark other outstanding offers for this order stale under the order lock.
     for other in db.scalars(select(Offer).where(Offer.order_id == order.id,
-                               Offer.state == "pending", Offer.id != offer.id)):
-        other.state, other.responded_at = "stale", now
-    event(db, order, "dispatch.assigned", {"rider_id": rider_id, "offer_id": offer_id})
+                               Offer.state == OfferState.PENDING.value, Offer.id != offer.id)):
+        other.state, other.responded_at = OfferState.CANCELLED.value, now
+        other.resolution_reason = "order_assigned"
+    event(db, order, "dispatch.assigned", {"rider_id": rider_id, "offer_id": offer_id}, actor=actor)
+    db.add(OrderAssignment(order_id=order.id, rider_id=rider_id, assigned_at=now))
+    db.add(OutboxEvent(event_type="tracking.publish", aggregate_id=order.id,
+                       payload={"type": "assigned", "rider_id": rider_id}))
     db.commit()
-    publish_order_event(order.id, {"type": "assigned", "rider_id": rider_id})
     return {"accepted": True, "order_id": order.id, "rider_id": rider_id}
 
 

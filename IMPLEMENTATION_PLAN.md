@@ -30,21 +30,22 @@ Avoid moving modules until imports and tests can be changed together. Do not int
 - `orders`: customer, restaurant, amount/currency, status, payment state, delivery coordinates, assigned rider, dispatch retry state.
 - `idempotency_keys`: key, customer, canonical request hash, resulting order; unique key prevents concurrent duplicate creation.
 - Live current location/freshness are in Redis GEO, per-rider metadata hashes, and a last-seen sorted set. PostgreSQL `rider_locations` remains available for future periodic snapshots; API pings do not write it.
-- `offers`: order/rider, state, creation and expiry timestamps; unique `(order_id, rider_id)` prevents repeat offers to the same rider.
+- `offers`: order/rider, state, creation and expiry timestamps; unique `(order_id, rider_id)` prevents repeat offers to the same rider, and a partial unique index enforces one pending offer per order.
+- `order_assignments`: active assignment ledger with one unreleased assignment per order; rider capacity includes active assignments and live pending offers.
 - `payment_events`: unique provider event ID makes webhook processing replay-safe.
-- `order_events`: durable status and dispatch history. A transactional outbox is a planned improvement before swapping queue technology.
+- `order_events`: durable status and dispatch history. The transactional outbox stores committed dispatch/tracking events until a Redis publish succeeds.
 
-PostgreSQL row locks serialize dispatch and acceptance. Use lock order `order -> offer -> rider`; rider locks serialize capacity checks across concurrent orders. Assignment is stored on the order in the same transaction that accepts the offer. The current order row is the capacity source of truth; a denormalized rider load counter requires a migration and reconciliation strategy before adoption.
+PostgreSQL row locks and partial unique indexes serialize dispatch and acceptance. Acceptance lock order is `order -> offer -> rider`; rider locks serialize capacity checks across concurrent orders. The order's `rider_id` records the current owner, while `order_assignments` is the active capacity ledger. No denormalized rider load counter is used.
 
 ## Phases
 
 1. **Setup, database, auth, evaluation actors:** document current baseline, make evaluation-hook configuration match the requested env name, retain migration-owned schema, and add focused auth/contract coverage.
 2. **Orders and payments:** customer-scoped idempotency, safe state transitions/history, payment replay detection, transactional dispatch outbox, and real integration coverage.
 3. **Locations:** atomic Redis location ingestion, server-time ordering, freshness, stale cleanup, and offline behavior.
-4. **Dispatch:** queue/outbox durability, offer expiry/recovery, lock and capacity race tests.
+4. **Dispatch (completed):** queue/outbox durability, offer expiry/recovery, and lock/capacity race tests.
 5. **Tracking:** SSE contract, snapshot/reconnect behavior, ETA validation.
 6. **Support:** exact named grounded tools and provider-configurable LLM with deterministic fallback.
-7. **Tests and simulator:** real PostgreSQL/Redis race coverage and HTTP-based configurable load reporting.
+7. **Tests and simulator:** additional real PostgreSQL/Redis race coverage and HTTP-based configurable load reporting; investigate location p95 and transient connection failures at higher load.
 8. **Deployment and optional bonuses:** Railway instructions, runtime readiness, then rate limiting/batching only after invariants pass.
 
 ## Phase 1 decisions and verification
@@ -82,8 +83,21 @@ Authentication currently uses signed, expiring JWT bearer tokens issued by the e
 - Actual benchmark run (local Docker Compose, 15-second scheduled window, concurrency cap 100): 100 riders made 300 ping attempts over 3 bursts at 5-second starts; 299 succeeded and 1 connection closed without an HTTP response; p50/p95/p99 latency was 498/773/885 ms; burst durations were 0.52/0.81/0.97 seconds. 1,000 riders made 3,000 attempts over 3 bursts at 5-second starts; all succeeded; p50/p95/p99 latency was 3,638/6,569/7,415 ms; burst durations were 3.38/9.17/6.17 seconds. This is a local development measurement, not a production capacity claim.
 - PostgreSQL `rider_locations` insert+update stats remained 16 before and after the benchmark, confirming no per-ping table writes in this run. Redis used memory was 2,266,608 bytes after the run. The generated JSON report is `work/phase3-location-benchmark-final.json`.
 - Final combined suite: `pytest tests/test_phase1_runtime.py tests/test_phase2_orders_payments.py tests/test_phase3_locations.py -v` => **12 passed, 0 failed in 33.14s** against the running API, PostgreSQL, and Redis. Includes the cleanup/ping race and actual no-nearby dispatch assertions. API health returned `{"status":"ok"}` and `/docs` returned HTTP 200 after rebuild.
-- Phase 3 is complete and verified. Stop here and wait for explicit approval before Phase 4.
 - Known limitation: Redis holds live location state; this phase does not add periodic PostgreSQL snapshots. Redis persistence/backup and operational monitoring need production configuration. The benchmark uses a local single API container and must not be extrapolated to production traffic.
+
+### Phase 4 execution status (approved; 2026-12-23)
+
+- Reviewed the Phase 3 working diff, confirmed `.env` is ignored and not committed, and created local commit `e4f04d1 feat: implement Redis GEO location ingestion and rider offline detection` before Phase 4 changes. No push or deployment was performed.
+- Added migration `0003_phase4_dispatch_safety`: uppercase offer states, valid state/expiry checks, one pending offer per order, one unreleased assignment per order, and `dispatch_attempts`. Existing offers and orders were converted/backfilled in the migration. PostgreSQL 16 applied revision `0003_phase4` successfully.
+- Added durable `order_assignments` records. A pending offer reserves a rider capacity slot; accepting converts that reservation into an active assignment in the same database transaction. Delivery/cancellation releases that assignment once. PostgreSQL partial unique indexes are the final guard against duplicate active assignments.
+- Dispatch and offer acceptance use PostgreSQL row locks, with consistent acceptance order `order -> offer -> rider`; rider locks serialize different orders targeting the same rider. The database clock checks offer expiry after the order lock has been acquired. Acceptance is idempotent for the winning rider and conflicts for expired, cancelled, stale/offline, or over-capacity offers.
+- Added due-order retry scheduling with bounded exponential delays (2–60 seconds by default), `FOR UPDATE SKIP LOCKED` for two or more workers, Redis Streams pending-message reclamation, bounded poison-message retries and dead-lettering, and durable outbox relay for tracking events. Redis publication failure leaves outbox rows unpublished for later retry.
+- Added `tests/test_phase4_dispatch.py`. Final Phase 4 focused run: **14 passed, 0 failed** against live HTTP, PostgreSQL, Redis, and two Compose dispatch worker instances. Coverage includes concurrent duplicate acceptance, capacity reservations and release, multiple riders/orders, 30-second expiration, database-clock lock waits, expiration/acceptance and cancellation/acceptance races, offline riders, duplicate dispatch events, worker crash before acknowledgement and XAUTOCLAIM recovery, retry backoff, dead-lettering, and Redis outage/outbox recovery. The first full attempt exposed a worker syntax error and was corrected; the final full focused run passed.
+- Stress execution: `PYTHONPATH=. .venv/bin/python scripts/stress_dispatch.py --orders 300 --duration-seconds 120 --drain-seconds 60 --output work/phase4-dispatch-stress.json`. Two real 120-second runs created, readied, assigned, and delivered all 300 orders. The detailed second run used 100 riders, 5-second GPS updates, two workers, and a 60-second drain; it returned 14,901 HTTP 200 and 300 HTTP 201 responses, zero HTTP 5xx, and one `RemoteProtocolError` disconnect on a rider location POST (no HTTP response). The error was captured by the client; API logs showed no 5xx/traceback and that rider's subsequent pings/orders completed. The run recorded 26 expired offers, zero late successful accepts, zero duplicate/unauthorized assignments, zero capacity violations (during or after), and zero pending stream messages. Database READY-to-first-offer latency p50/p95/p99 was 510/4,547/5,296 ms; READY-to-accepted-assignment was 1,835/32,677/37,409 ms. HTTP-observed p95/p99 assignment latency was 32,987/37,393 ms. This indicates slow tail assignment and a transient local Docker transport disconnect under this workload; both remain performance/reliability follow-up work. Full output is in `work/phase4-dispatch-stress.json`.
+- A previous Phase 3 local location benchmark measured p95 773 ms at 100 riders with one disconnected request, and p95 6,569 ms at 1,000 riders, with bursts up to 9.17 seconds. Keep that throughput/latency investigation as Phase 7 work; this Phase 4 local stress result also does not establish production capacity.
+- Added `WALKTHROUGH.md` with dispatch concurrency, transactional outbox, Redis Streams recovery, key constraints, test guide, and expected reviewer talking points.
+- Final combined Phase 1–4 run: `pytest tests/test_phase1_runtime.py tests/test_phase2_orders_payments.py tests/test_phase3_locations.py tests/test_phase4_dispatch.py -q` => **26 passed, 0 failed** against the live API, PostgreSQL, and Redis. `/health` returned `200 {"status":"ok"}`, `/docs` returned HTTP 200, Redis returned PONG, and Alembic reported `0003_phase4 (head)`.
+- Final review: `git diff --check` passed; review found no committed/local `.env` secret in the Phase 4 changes. The Phase 3 commit remains the latest commit; Phase 4 changes are local and uncommitted. No remote push or deployment was performed. Phase 4 is complete; stop before Phase 5 and wait for approval.
 
 ## Known scope limits
 

@@ -4,7 +4,7 @@ from decimal import Decimal
 from datetime import datetime, timezone
 
 from sqlalchemy import (Boolean, CheckConstraint, DateTime, Enum, ForeignKey, Index, Integer,
-                        JSON, Numeric, String, Text, UniqueConstraint, func)
+                        JSON, Numeric, String, Text, UniqueConstraint, func, text)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -27,6 +27,13 @@ class OrderStatus(str, enum.Enum):
     READY = "READY"
     PICKED_UP = "PICKED_UP"
     DELIVERED = "DELIVERED"
+    CANCELLED = "CANCELLED"
+
+
+class OfferState(str, enum.Enum):
+    PENDING = "PENDING"
+    ACCEPTED = "ACCEPTED"
+    EXPIRED = "EXPIRED"
     CANCELLED = "CANCELLED"
 
 
@@ -58,6 +65,8 @@ class Order(Base):
     payment_succeeded: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     dispatch_state: Mapped[str] = mapped_column(String(20), nullable=False, default="idle", index=True)
     dispatch_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    dispatch_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0,
+                                                   server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False,
                                                   default=utcnow, onupdate=utcnow)
@@ -84,15 +93,42 @@ class RiderLocation(Base):
 
 class Offer(Base):
     __tablename__ = "offers"
-    __table_args__ = (UniqueConstraint("order_id", "rider_id", name="uq_offer_order_rider"),
-                      Index("ix_offers_rider_state", "rider_id", "state"))
+    __table_args__ = (
+        UniqueConstraint("order_id", "rider_id", name="uq_offer_order_rider"),
+        CheckConstraint("state IN ('PENDING', 'ACCEPTED', 'EXPIRED', 'CANCELLED')",
+                        name="ck_offer_state"),
+        CheckConstraint("expires_at > created_at", name="ck_offer_expiry_after_creation"),
+        Index("ix_offers_rider_state", "rider_id", "state"),
+        Index("uq_offers_one_pending_per_order", "order_id", unique=True,
+              postgresql_where=text("state = 'PENDING'")),
+    )
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), nullable=False, index=True)
     rider_id: Mapped[str] = mapped_column(ForeignKey("actors.id"), nullable=False, index=True)
-    state: Mapped[str] = mapped_column(String(20), nullable=False, default="pending")
+    state: Mapped[str] = mapped_column(String(20), nullable=False, default=OfferState.PENDING.value)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    resolution_reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+
+class OrderAssignment(Base):
+    __tablename__ = "order_assignments"
+    __table_args__ = (
+        Index("uq_order_assignments_one_active_per_order", "order_id", unique=True,
+              postgresql_where=text("released_at IS NULL")),
+        Index("ix_order_assignments_rider_active", "rider_id", "released_at"),
+        CheckConstraint("released_at IS NULL OR released_at >= assigned_at",
+                        name="ck_assignment_release_after_assign"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True,
+                                    default=lambda: str(uuid.uuid4()))
+    order_id: Mapped[str] = mapped_column(ForeignKey("orders.id"), nullable=False, index=True)
+    rider_id: Mapped[str] = mapped_column(ForeignKey("actors.id"), nullable=False, index=True)
+    assigned_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False,
+                                                  default=utcnow)
+    released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    release_reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
 
 
 class PaymentEvent(Base):

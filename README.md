@@ -15,7 +15,7 @@ The API is at `http://localhost:8000`; interactive OpenAPI is at [`/docs`](http:
 
 For local Python development, create `.venv` with Python 3.12, activate it, then run `python -m pip install -e '.[dev]'`. The Compose API and worker override database/Redis hostnames to `postgres` and `redis`; host-run Python uses the localhost URLs from `.env.example`.
 
-Run the real PostgreSQL/Redis integration checks against the running Compose stack with `source .venv/bin/activate && pytest tests/test_phase1_runtime.py tests/test_phase2_orders_payments.py tests/test_phase3_locations.py -v`. These checks require the evaluation hook to be enabled in `.env`.
+Run the real PostgreSQL/Redis integration checks against the running Compose stack with `source .venv/bin/activate && pytest tests/test_phase1_runtime.py tests/test_phase2_orders_payments.py tests/test_phase3_locations.py tests/test_phase4_dispatch.py -v`. These checks require the evaluation hook to be enabled in `.env`.
 
 ### Test actors and login tokens
 
@@ -58,7 +58,7 @@ All error responses use `{"error":{"code":"...","message":"...","details":...}}`
 
 ## Feature status
 
-- Implemented: JWT bearer auth and customer/restaurant/rider/admin role checks; request validation; legal order state transitions; customer-scoped, request-hash idempotency; signed, conflict-detecting payment event replay protection; transactional outbox to Redis Streams; atomic Redis GEO/current-location/last-seen updates; stale rider exclusion after 60 seconds; bounded nearest-first dispatch with batch capacity reads; queued dispatch with 30-second expiring offers; capacity checks serialized on rider rows; SSE tracking with ETA; grounded customer support and ops delay classification; OpenAPI docs.
+- Implemented: JWT bearer auth and customer/restaurant/rider/admin role checks; request validation; legal order state transitions; customer-scoped, request-hash idempotency; signed, conflict-detecting payment event replay protection; transactional outbox to Redis Streams and tracking Pub/Sub; atomic Redis GEO/current-location/last-seen updates; stale rider exclusion after 60 seconds; bounded nearest-first dispatch with batch capacity reads; 30-second expiring offers; database-backed capacity reservations and active assignments with PostgreSQL locking/uniqueness; bounded dispatch retries and stream dead-letter recovery; SSE tracking with ETA; grounded customer support and ops delay classification; OpenAPI docs.
 - Deployment: Docker Compose provides PostgreSQL, Redis, API, and an independent dispatch worker. Alembic owns schema versioning.
 - Simulator: `python scripts/simulate.py` creates 200 paid orders, 100 riders and sends moving rider pings. It is a load/demo harness, not a benchmark report.
 - Challenge hook: `POST /api/eval/actors` must be enabled with `ENABLE_EVAL_HOOKS=true` in the challenge deployment.
@@ -67,8 +67,13 @@ All error responses use `{"error":{"code":"...","message":"...","details":...}}`
 
 - Phase 1 and 2 integration suites run against the local Docker Compose PostgreSQL and Redis services. Latest results are recorded in `IMPLEMENTATION_PLAN.md` and `AI_USAGE.md`.
 - `docker compose up --build` applies Alembic migrations before API startup; `/health` checks PostgreSQL and Redis, and `/docs` exposes OpenAPI.
-- Latest combined Phase 1+2+3 run: 12 passed, 0 failed in 33.14s against real PostgreSQL and Redis. It covers concurrent idempotency and webhook replay, dispatch capacity/online checks, location races and cleanup, HTTP authorization/validation, and the Redis outage path.
+- Latest combined Phase 1–4 run: **26 passed, 0 failed** against real PostgreSQL and Redis. The final runtime check returned `{"status":"ok"}` from `/health`, HTTP 200 from `/docs`, and Alembic revision `0003_phase4 (head)`.
 - Phase 3 benchmark harness: `python scripts/benchmark_locations.py --duration-seconds 15 --interval-seconds 5 --concurrency 100 --output work/phase3-location-benchmark-final.json`. One local run sent 300 pings across 100 riders with 299 HTTP 200 responses and 1 disconnected request (p50 498 ms, p95 773 ms), and 3,000 pings across 1,000 riders with all HTTP 200 responses (p50 3,638 ms, p95 6,569 ms). Location-table PostgreSQL insert/update statistics were unchanged at 16; Redis memory was 2,266,608 bytes after the run. The 1,000-rider burst durations reached 9.17 seconds, so this local single-container result does not demonstrate sustained production capacity at the five-second target.
+- Phase 4 stress run: 100 riders, 300 orders readied over 120 seconds, and 60 seconds to drain. All 300 orders were assigned and delivered; there were no capacity violations, duplicate assignments, late successful accepts, HTTP 5xx responses, or pending stream messages. The run did record 26 expired offers, long p95 assignment latency (about 33 seconds), and one rider-location request disconnected without an HTTP response. See [`work/phase4-dispatch-stress.json`](work/phase4-dispatch-stress.json) and the analysis in `IMPLEMENTATION_PLAN.md`; these local measurements do not establish production capacity.
+
+### Dispatch walkthrough
+
+See [`WALKTHROUGH.md`](WALKTHROUGH.md) for the locking protocol, capacity invariant, retry and recovery behavior, race scenarios, and a review script for presenting the implementation.
 
 ## AI usage log
 

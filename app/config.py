@@ -15,6 +15,10 @@ class Settings(BaseSettings):
         "ENABLE_EVAL_HOOKS", "EVAL_ACTORS_ENABLED"))
     dispatch_radius_km: float = 8.0
     offer_ttl_seconds: int = 30
+    dispatch_retry_base_seconds: int = 2
+    dispatch_retry_max_seconds: int = 60
+    dispatch_message_max_attempts: int = 5
+    dispatch_reclaim_idle_ms: int = 15000
     location_offline_seconds: int = 60
     dispatch_candidate_limit: int = 1000
     location_cleanup_interval_seconds: int = 15
