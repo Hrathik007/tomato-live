@@ -17,7 +17,7 @@ import httpx
 from app.config import settings
 
 BASE_URL = os.getenv("TOMATO_BASE_URL", "http://localhost:8000")
-DOCKER = "/opt/homebrew/bin/docker"
+DOCKER = os.getenv("DOCKER_BINARY", "docker")
 
 
 def actors(client, customers=2, restaurants=2, near=None):

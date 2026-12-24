@@ -14,7 +14,7 @@ class Settings(BaseSettings):
     enable_eval_hooks: bool = Field(default=False, validation_alias=AliasChoices(
         "ENABLE_EVAL_HOOKS", "EVAL_ACTORS_ENABLED"))
     dispatch_radius_km: float = 8.0
-    offer_ttl_seconds: int = 30
+    offer_ttl_seconds: int = Field(default=30, ge=30, le=30)
     dispatch_retry_base_seconds: int = 2
     dispatch_retry_max_seconds: int = 60
     dispatch_message_max_attempts: int = 5

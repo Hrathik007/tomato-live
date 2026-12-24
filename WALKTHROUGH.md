@@ -183,3 +183,11 @@ The demo creates isolated actor/order data, asks support questions while the ord
 The live LLM provider is optional and disabled by default. With no configured API key, the expected response source is `deterministic_fallback`; the same live PostgreSQL/Redis tools still ground the answer. The fake-provider integration tests exercise native function selection and validation separately. Before a real provider request, configure `AI_ENABLED`, `AI_API_KEY`, and the chosen compatible endpoint in the ignored `.env` file. Never place the key in a report, curl history, or committed file.
 
 The main walkthrough points are the actor/order reauthorization in `app/ai/tools.py`, the bounded native tool loop and claim checks in `app/ai/agent.py`, and the evidence/threshold logic in `app/ai/delay_classifier.py`. The server intentionally renders critical order text from validated facts rather than returning free-form model statements.
+
+## Phase 7 verification walkthrough
+
+1. Run `PYTHONPATH=. .venv/bin/python scripts/run_integration.py` for an isolated live database and Redis suite. It includes concurrent order creation, offer acceptance, capacity, expiry, worker recovery and SSE tests.
+2. Run the simulator commands in the README. Compare `ready_to_first_offer_latency_ms` with `ready_to_accepted_assignment_latency_ms`; the second also includes rider polling and acceptance. The database metrics check assignments, expiry and capacity after the drain.
+3. Open [PERFORMANCE.md](PERFORMANCE.md) for measured results and limitations. Explain why the dispatch worker locks one rider and rechecks capacity, and why the server bounds requests before opening database sessions.
+4. With a locally configured Gemini key, run `PYTHONPATH=. .venv/bin/python scripts/verify_gemini.py`. It creates a real assigned order, asks ETA, location and delay questions, and checks `llm_tool_call` and the selected tool for each.
+5. Run `PYTHONPATH=. .venv/bin/python scripts/audit_secrets.py` before publication. It scans reachable Git blobs without printing secret values. Resolve any findings before a push.

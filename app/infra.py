@@ -4,7 +4,8 @@ from redis import Redis
 
 from app.config import settings
 
-redis = Redis.from_url(settings.redis_url, decode_responses=True)
+redis = Redis.from_url(settings.redis_url, decode_responses=True,
+                       socket_connect_timeout=3, socket_timeout=5)
 DISPATCH_STREAM = "tomato:dispatch"
 TRACK_CHANNEL_PREFIX = "tomato:track:"
 RIDER_GEO_KEY = "tomato:riders:geo"

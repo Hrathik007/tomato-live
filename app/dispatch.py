@@ -1,5 +1,5 @@
 from datetime import timedelta
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -40,12 +40,11 @@ def make_offer(db: Session, order_id: str) -> str | None:
                                  count=settings.dispatch_candidate_limit)
     nearest = [rider_id for rider_id, _distance in candidates if rider_id not in tried]
     online_ids = fresh_candidate_ids(nearest)
-    # Lock and read all nearby online rider rows in one query; aggregate capacity
-    # usage in two grouped queries instead of doing database round trips per rider.
-    riders = {rider.id: rider for rider in db.scalars(
-        select(Actor).where(Actor.id.in_(online_ids), Actor.role == Role.rider)
-        .order_by(Actor.id).with_for_update(skip_locked=True))} if online_ids else {}
-    ids = list(riders)
+    # Read approximate availability in batches, then lock only the nearest
+    # eligible rider. Locking every nearby rider serializes unrelated orders.
+    ids = online_ids
+    capacities = dict(db.execute(select(Actor.id, Actor.capacity).where(
+        Actor.id.in_(ids), Actor.role == Role.rider)).all()) if ids else {}
     active_counts = dict(db.execute(select(OrderAssignment.rider_id, func.count()).where(
         OrderAssignment.rider_id.in_(ids), OrderAssignment.released_at.is_(None))
         .group_by(OrderAssignment.rider_id)).all()) if ids else {}
@@ -53,10 +52,16 @@ def make_offer(db: Session, order_id: str) -> str | None:
         Offer.rider_id.in_(ids), Offer.state == OfferState.PENDING.value,
         Offer.expires_at > now)
         .group_by(Offer.rider_id)).all()) if ids else {}
-    for rider_id in online_ids:  # preserve Redis nearest-first distance ordering
-        rider = riders.get(rider_id)
-        if not rider or active_counts.get(rider_id, 0) + pending_counts.get(rider_id, 0) >= rider.capacity:
-            continue
+    eligible = [rid for rid in online_ids if rid in capacities and
+                active_counts.get(rid, 0) + pending_counts.get(rid, 0) < capacities[rid]]
+    rider = db.scalar(select(Actor).where(Actor.id.in_(eligible), Actor.role == Role.rider)
+        .order_by(case({rid: i for i, rid in enumerate(eligible)}, value=Actor.id))
+        .limit(1).with_for_update(skip_locked=True)) if eligible else None
+    # Capacity can change between the batch read and lock acquisition. Recheck
+    # under the rider lock, shared with offer acceptance and other dispatchers.
+    if rider and active_load(db, rider.id) < rider.capacity:
+        rider_id = rider.id
+        now = db.scalar(select(func.clock_timestamp()))
         offer = Offer(order_id=order_id, rider_id=rider_id, state=OfferState.PENDING.value,
                       created_at=now,
                       expires_at=now + timedelta(seconds=settings.offer_ttl_seconds))

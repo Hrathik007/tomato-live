@@ -10,9 +10,8 @@ import httpx
 from app.config import Settings
 
 BASE_URL = os.environ.get("TOMATO_BASE_URL", "http://localhost:8000")
-DOCKER = "/Applications/Docker.app/Contents/Resources/bin/docker"
-COMPOSE_ENV = {**os.environ, "DOCKER_CLI_PLUGIN_EXTRA_DIRS":
-               "/Applications/Docker.app/Contents/Resources/cli-plugins"}
+DOCKER = os.getenv("DOCKER_BINARY", "docker")
+COMPOSE_ENV = os.environ.copy()
 
 
 def _admin_identity():

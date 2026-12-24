@@ -20,7 +20,7 @@ from app.location import LocationSnapshot
 from app.models import Actor, Order, OrderStatus, Role
 
 BASE_URL = os.getenv("TOMATO_BASE_URL", "http://localhost:8000")
-DOCKER = "/opt/homebrew/bin/docker"
+DOCKER = os.getenv("DOCKER_BINARY", "docker")
 
 
 def compose(*args):
@@ -428,9 +428,9 @@ def test_tracking_broadcast_crosses_two_api_processes():
         container_id = ""
         try:
             started = subprocess.run([DOCKER, "compose", "run", "-d", "--no-deps",
-                "-p", "8001:8000", "api"], check=True, capture_output=True, text=True)
+                "-p", f"{os.getenv('TOMATO_SECONDARY_PORT', '8001')}:8000", "api"], check=True, capture_output=True, text=True)
             container_id = started.stdout.strip().splitlines()[-1]
-            secondary = "http://localhost:8001"
+            secondary = "http://localhost:" + os.getenv("TOMATO_SECONDARY_PORT", "8001")
             deadline = time.monotonic() + 30
             async with httpx.AsyncClient(timeout=None) as client:
                 while time.monotonic() < deadline:

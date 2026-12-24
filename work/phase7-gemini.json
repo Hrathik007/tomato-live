@@ -1,0 +1,260 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "results": [
+    {
+      "question": "When will my order arrive?",
+      "http_status": 200,
+      "latency_ms": 1492.4,
+      "expected_tool": "get_order_eta",
+      "model_tools_called": [
+        "get_order_eta"
+      ],
+      "response_source": "llm_tool_call",
+      "fallback_reason": null,
+      "answer": "The current delivery estimate is about 7 minute(s).",
+      "grounded": true,
+      "facts": {
+        "order_id": "5471a6c9-3d3b-4952-ad84-1237eb428bc2",
+        "status": "READY",
+        "payment_status": "PAID",
+        "rider_id": "07a57474-72f8-4ea2-8710-68c40f39f12f",
+        "rider_assigned": true,
+        "rider_online": true,
+        "location_fresh": true,
+        "rider_location": {
+          "lat": 35.682199999999995,
+          "lng": 139.7681
+        },
+        "last_seen_at": "2026-12-24T14:07:29.966000+00:00",
+        "eta_seconds": 397,
+        "eta_minutes": 7,
+        "eta_available": true,
+        "timeline": {
+          "created_at": "2026-12-24T14:07:29.353941+00:00",
+          "accepted_at": "2026-12-24T14:07:29.388998+00:00",
+          "ready_at": "2026-12-24T14:07:29.401374+00:00",
+          "payment_confirmed_at": "2026-12-24T14:07:29.373267+00:00",
+          "rider_assigned_at": "2026-12-24T14:07:29.948532+00:00"
+        },
+        "delay_classification": {
+          "reason_code": "ON_TRACK",
+          "explanation": "The order is ready and the assigned rider is within the pickup threshold.",
+          "evidence": [
+            {
+              "assigned_at": "2026-12-24T14:07:29.948532+00:00",
+              "age_seconds": 1,
+              "threshold_seconds": 600
+            }
+          ],
+          "relevant_timestamps": {
+            "created_at": "2026-12-24T14:07:29.353941+00:00",
+            "accepted_at": "2026-12-24T14:07:29.388998+00:00",
+            "ready_at": "2026-12-24T14:07:29.401374+00:00",
+            "payment_confirmed_at": "2026-12-24T14:07:29.373267+00:00",
+            "rider_assigned_at": "2026-12-24T14:07:29.948532+00:00"
+          },
+          "classified_at": "2026-12-24T14:07:31.462077+00:00",
+          "current_stage": "READY",
+          "eta_seconds": 397,
+          "eta_available": true,
+          "rider_location_fresh": true,
+          "_tool_name": "classify_delay_reason"
+        }
+      },
+      "delay_classification": {
+        "reason_code": "ON_TRACK",
+        "explanation": "The order is ready and the assigned rider is within the pickup threshold.",
+        "evidence": [
+          {
+            "assigned_at": "2026-12-24T14:07:29.948532+00:00",
+            "age_seconds": 1,
+            "threshold_seconds": 600
+          }
+        ],
+        "relevant_timestamps": {
+          "created_at": "2026-12-24T14:07:29.353941+00:00",
+          "accepted_at": "2026-12-24T14:07:29.388998+00:00",
+          "ready_at": "2026-12-24T14:07:29.401374+00:00",
+          "payment_confirmed_at": "2026-12-24T14:07:29.373267+00:00",
+          "rider_assigned_at": "2026-12-24T14:07:29.948532+00:00"
+        },
+        "classified_at": "2026-12-24T14:07:31.462077+00:00",
+        "current_stage": "READY",
+        "eta_seconds": 397,
+        "eta_available": true,
+        "rider_location_fresh": true,
+        "_tool_name": "classify_delay_reason"
+      }
+    },
+    {
+      "question": "Where is my rider right now?",
+      "http_status": 200,
+      "latency_ms": 5792.6,
+      "expected_tool": "get_rider_location",
+      "model_tools_called": [
+        "get_rider_location"
+      ],
+      "response_source": "llm_tool_call",
+      "fallback_reason": null,
+      "answer": "Your rider is online near 35.68220, 139.76810. The location was last seen at 2026-12-24T14:07:29.966000+00:00.",
+      "grounded": true,
+      "facts": {
+        "order_id": "5471a6c9-3d3b-4952-ad84-1237eb428bc2",
+        "status": "READY",
+        "payment_status": "PAID",
+        "rider_id": "07a57474-72f8-4ea2-8710-68c40f39f12f",
+        "rider_assigned": true,
+        "rider_online": true,
+        "location_fresh": true,
+        "rider_location": {
+          "lat": 35.682199999999995,
+          "lng": 139.7681
+        },
+        "last_seen_at": "2026-12-24T14:07:29.966000+00:00",
+        "eta_seconds": 397,
+        "eta_minutes": 7,
+        "eta_available": true,
+        "timeline": {
+          "created_at": "2026-12-24T14:07:29.353941+00:00",
+          "accepted_at": "2026-12-24T14:07:29.388998+00:00",
+          "ready_at": "2026-12-24T14:07:29.401374+00:00",
+          "payment_confirmed_at": "2026-12-24T14:07:29.373267+00:00",
+          "rider_assigned_at": "2026-12-24T14:07:29.948532+00:00"
+        },
+        "delay_classification": {
+          "reason_code": "ON_TRACK",
+          "explanation": "The order is ready and the assigned rider is within the pickup threshold.",
+          "evidence": [
+            {
+              "assigned_at": "2026-12-24T14:07:29.948532+00:00",
+              "age_seconds": 7,
+              "threshold_seconds": 600
+            }
+          ],
+          "relevant_timestamps": {
+            "created_at": "2026-12-24T14:07:29.353941+00:00",
+            "accepted_at": "2026-12-24T14:07:29.388998+00:00",
+            "ready_at": "2026-12-24T14:07:29.401374+00:00",
+            "payment_confirmed_at": "2026-12-24T14:07:29.373267+00:00",
+            "rider_assigned_at": "2026-12-24T14:07:29.948532+00:00"
+          },
+          "classified_at": "2026-12-24T14:07:37.246635+00:00",
+          "current_stage": "READY",
+          "eta_seconds": 397,
+          "eta_available": true,
+          "rider_location_fresh": true,
+          "_tool_name": "classify_delay_reason"
+        }
+      },
+      "delay_classification": {
+        "reason_code": "ON_TRACK",
+        "explanation": "The order is ready and the assigned rider is within the pickup threshold.",
+        "evidence": [
+          {
+            "assigned_at": "2026-12-24T14:07:29.948532+00:00",
+            "age_seconds": 7,
+            "threshold_seconds": 600
+          }
+        ],
+        "relevant_timestamps": {
+          "created_at": "2026-12-24T14:07:29.353941+00:00",
+          "accepted_at": "2026-12-24T14:07:29.388998+00:00",
+          "ready_at": "2026-12-24T14:07:29.401374+00:00",
+          "payment_confirmed_at": "2026-12-24T14:07:29.373267+00:00",
+          "rider_assigned_at": "2026-12-24T14:07:29.948532+00:00"
+        },
+        "classified_at": "2026-12-24T14:07:37.246635+00:00",
+        "current_stage": "READY",
+        "eta_seconds": 397,
+        "eta_available": true,
+        "rider_location_fresh": true,
+        "_tool_name": "classify_delay_reason"
+      }
+    },
+    {
+      "question": "Why is my order late?",
+      "http_status": 200,
+      "latency_ms": 2308.2,
+      "expected_tool": "classify_delay_reason",
+      "model_tools_called": [
+        "classify_delay_reason"
+      ],
+      "response_source": "llm_tool_call",
+      "fallback_reason": null,
+      "answer": "The order is ready and the assigned rider is within the pickup threshold.",
+      "grounded": true,
+      "facts": {
+        "order_id": "5471a6c9-3d3b-4952-ad84-1237eb428bc2",
+        "status": "READY",
+        "payment_status": "PAID",
+        "rider_id": "07a57474-72f8-4ea2-8710-68c40f39f12f",
+        "rider_assigned": true,
+        "rider_online": true,
+        "location_fresh": true,
+        "rider_location": {
+          "lat": 35.682199999999995,
+          "lng": 139.7681
+        },
+        "last_seen_at": "2026-12-24T14:07:29.966000+00:00",
+        "eta_seconds": 397,
+        "eta_minutes": 7,
+        "eta_available": true,
+        "timeline": {
+          "created_at": "2026-12-24T14:07:29.353941+00:00",
+          "accepted_at": "2026-12-24T14:07:29.388998+00:00",
+          "ready_at": "2026-12-24T14:07:29.401374+00:00",
+          "payment_confirmed_at": "2026-12-24T14:07:29.373267+00:00",
+          "rider_assigned_at": "2026-12-24T14:07:29.948532+00:00"
+        },
+        "delay_classification": {
+          "reason_code": "ON_TRACK",
+          "explanation": "The order is ready and the assigned rider is within the pickup threshold.",
+          "evidence": [
+            {
+              "assigned_at": "2026-12-24T14:07:29.948532+00:00",
+              "age_seconds": 9,
+              "threshold_seconds": 600
+            }
+          ],
+          "relevant_timestamps": {
+            "created_at": "2026-12-24T14:07:29.353941+00:00",
+            "accepted_at": "2026-12-24T14:07:29.388998+00:00",
+            "ready_at": "2026-12-24T14:07:29.401374+00:00",
+            "payment_confirmed_at": "2026-12-24T14:07:29.373267+00:00",
+            "rider_assigned_at": "2026-12-24T14:07:29.948532+00:00"
+          },
+          "classified_at": "2026-12-24T14:07:39.527475+00:00",
+          "current_stage": "READY",
+          "eta_seconds": 397,
+          "eta_available": true,
+          "rider_location_fresh": true,
+          "_tool_name": "classify_delay_reason"
+        }
+      },
+      "delay_classification": {
+        "reason_code": "ON_TRACK",
+        "explanation": "The order is ready and the assigned rider is within the pickup threshold.",
+        "evidence": [
+          {
+            "assigned_at": "2026-12-24T14:07:29.948532+00:00",
+            "age_seconds": 9,
+            "threshold_seconds": 600
+          }
+        ],
+        "relevant_timestamps": {
+          "created_at": "2026-12-24T14:07:29.353941+00:00",
+          "accepted_at": "2026-12-24T14:07:29.388998+00:00",
+          "ready_at": "2026-12-24T14:07:29.401374+00:00",
+          "payment_confirmed_at": "2026-12-24T14:07:29.373267+00:00",
+          "rider_assigned_at": "2026-12-24T14:07:29.948532+00:00"
+        },
+        "classified_at": "2026-12-24T14:07:39.527475+00:00",
+        "current_stage": "READY",
+        "eta_seconds": 397,
+        "eta_available": true,
+        "rider_location_fresh": true,
+        "_tool_name": "classify_delay_reason"
+      }
+    }
+  ]
+}

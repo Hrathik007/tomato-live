@@ -7,15 +7,21 @@ Order dispatch and live delivery tracking API for a single-city food delivery se
 Requirements: Python 3.12 and Docker Desktop with Compose. On Apple Silicon, Docker Desktop runs the Compose services in its Linux/arm64 VM.
 
 ```sh
-cp .env.example .env
+cp -n .env.example .env
 docker compose up --build
 ```
 
-The API is at `http://localhost:8000`; interactive OpenAPI is at [`/docs`](http://localhost:8000/docs). Compose enables the evaluator actor hook and sets the required webhook secret from `.env.example`. Change `JWT_SECRET` before exposing a deployment. For an existing database, schema updates run with `alembic upgrade head` before API startup. To stop: `docker compose down`; persisted local data stays in named volumes. Use `docker compose down -v` only when you intend to erase local data.
+The API is at `http://localhost:8000`; interactive OpenAPI is at [`/docs`](http://localhost:8000/docs). The example enables the evaluator actor hook for local evaluation. Set `WEBHOOK_SECRET` to the exact assessment value for evaluation, and set a private `JWT_SECRET` before exposing a deployment. For an existing database, schema updates run with `alembic upgrade head` before API startup. To stop: `docker compose down`; persisted local data stays in named volumes. Use `docker compose down -v` only when you intend to erase local data.
 
 For local Python development, create `.venv` with Python 3.12, activate it, then run `python -m pip install -e '.[dev]'`. The Compose API and worker override database/Redis hostnames to `postgres` and `redis`; host-run Python uses the localhost URLs from `.env.example`.
 
-Run the real PostgreSQL/Redis integration checks against the running Compose stack with `source .venv/bin/activate && pytest tests/test_phase1_runtime.py tests/test_phase2_orders_payments.py tests/test_phase3_locations.py tests/test_phase4_dispatch.py -v`. These checks require the evaluation hook to be enabled in `.env`.
+Run all real HTTP, PostgreSQL, Redis and concurrency tests in a disposable Compose project:
+
+```sh
+PYTHONPATH=. .venv/bin/python scripts/run_integration.py
+```
+
+The runner uses a unique project name and free local ports. It removes only its own test containers and volumes afterward. The suite deliberately interrupts Redis and workers, so do not run it against a shared stack.
 
 ### Test actors and login tokens
 
@@ -113,11 +119,26 @@ PYTHONPATH=. .venv/bin/python scripts/demo_support.py
 
 The offline scenario waits for the configured stale-location timeout plus the worker cleanup interval. The script requires `ENABLE_EVAL_HOOKS=true`. Do not run it against production data.
 
+## Simulator and evaluation workload
+
+Run only against an isolated local evaluation stack with `ENABLE_EVAL_HOOKS=true` and the matching `WEBHOOK_SECRET` configured in `.env`:
+
+```sh
+PYTHONPATH=. .venv/bin/python scripts/simulator.py --output work/simulator-report.json
+PYTHONPATH=. .venv/bin/python scripts/simulator.py --orders 300 --riders 100 \
+  --restaurants 2 --customers 300 --duration-seconds 120 --drain-seconds 60 \
+  --concurrency 40 --output work/phase7-stress.json
+```
+
+Defaults are 200 orders, 100 riders, two restaurants, 200 customers, a 60-second generation window and a 60-second drain. Set `--capacity`, `--poll-seconds`, and `--concurrency` to adjust the run. The simulator creates orders, signs payment events, accepts and readies orders, moves riders every five seconds, accepts offers, and marks pickup and delivery. It reports database-verified assignment invariants and HTTP/GPS measurements. The report requires Docker Compose access to the same stack for database checks. It creates persistent evaluation data; do not point it at production. Use a fresh stack or `--center-lat` and `--center-lng` in a different area for repeated runs, so riders from an earlier run cannot receive the new offers.
+
+`/live` checks the API process; `/ready` and the existing `/health` check PostgreSQL and Redis. For live Gemini checks, configure the private key locally and run `PYTHONPATH=. .venv/bin/python scripts/verify_gemini.py`. See [EVALUATOR_AUDIT.md](EVALUATOR_AUDIT.md) for contract coverage and gaps.
+
 ## Feature status
 
 - Implemented: JWT bearer auth and customer/restaurant/rider/admin role checks; request validation; legal order state transitions; customer-scoped, request-hash idempotency; signed, conflict-detecting payment event replay protection; transactional outbox to Redis Streams and tracking Pub/Sub; atomic Redis GEO/current-location/last-seen updates; stale rider exclusion after 60 seconds; bounded nearest-first dispatch with batch capacity reads; 30-second expiring offers; database-backed capacity reservations and active assignments with PostgreSQL locking/uniqueness; bounded dispatch retries and stream dead-letter recovery; SSE tracking with ETA; authorized AI function tools with deterministic delay classification and grounded fallback; OpenAPI docs.
 - Deployment: Docker Compose provides PostgreSQL, Redis, API, and an independent dispatch worker. Alembic owns schema versioning.
-- Simulator: `python scripts/simulate.py` creates 200 paid orders, 100 riders and sends moving rider pings. It is a load/demo harness, not a benchmark report.
+- Simulator: `scripts/simulator.py` runs real HTTP lifecycle and moving GPS traffic and writes a sanitized metrics report. See the commands below and [PERFORMANCE.md](PERFORMANCE.md).
 - Challenge hook: `POST /api/eval/actors` must be enabled with `ENABLE_EVAL_HOOKS=true` in the challenge deployment.
 
 ### Verification log
@@ -140,6 +161,10 @@ See [`WALKTHROUGH.md`](WALKTHROUGH.md) for the locking protocol, capacity invari
 ## AI usage log
 
 AI assistance was used to draft the service structure, API implementation, docs, and simulator. The support path is deterministic by default; an optional configured provider receives only the question, authorized order ID, and selected backend tool results, never a JWT or customer contact details. Critical order statements remain grounded in PostgreSQL/Redis facts. The challenge submission owner should review and understand every file before publishing.
+
+## Phase 7 verification
+
+The isolated full regression suite passed **53/53**. The final 300-order workload delivered **300/300** and the default scenario delivered **200/200**. See [PERFORMANCE.md](PERFORMANCE.md) for the workload methodology, measured results, limitations and Git history audit. The live Gemini checks are in [work/phase7-gemini.json](work/phase7-gemini.json). No deployment or push has been performed.
 
 ## Deployment notes
 

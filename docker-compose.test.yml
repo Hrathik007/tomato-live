@@ -1,0 +1,14 @@
+# Use only with a unique Compose project name (see scripts/run_integration.py).
+services:
+  api:
+    environment:
+      ENABLE_EVAL_HOOKS: "true"
+      AI_ENABLED: "false"
+  dispatch-worker:
+    environment:
+      ENABLE_EVAL_HOOKS: "true"
+      AI_ENABLED: "false"
+  postgres:
+    ports: ["127.0.0.1:${TEST_POSTGRES_PORT:?set TEST_POSTGRES_PORT}:5432"]
+  redis:
+    ports: ["127.0.0.1:${TEST_REDIS_PORT:?set TEST_REDIS_PORT}:6379"]

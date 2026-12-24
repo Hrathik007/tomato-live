@@ -1,0 +1,70 @@
+{
+  "orders_created": 300,
+  "orders_ready": 300,
+  "orders_assigned": 300,
+  "orders_delivered": 300,
+  "orders_unassigned_ready": 0,
+  "expired_offers": 0,
+  "duplicate_assignment_count": 0,
+  "successful_expired_acceptances": 0,
+  "unauthorized_assignment_count": 0,
+  "capacity_violation_count_after_run": 0,
+  "ready_to_first_offer_latency_ms": {
+    "p50": 562.8064999999999,
+    "p95": 1040.5874,
+    "p99": 1088.6899799999999
+  },
+  "ready_to_accepted_assignment_latency_ms": {
+    "p50": 2492.075,
+    "p95": 4695.967549999999,
+    "p99": 5936.0885499999995
+  },
+  "configured_orders": 300,
+  "generation_window_seconds": 120,
+  "center": {
+    "lat": 40.7128,
+    "lng": -74.006
+  },
+  "actual_generation_seconds": 121.23,
+  "rider_gps_cadence_seconds": 5,
+  "rider_count": 100,
+  "restaurant_count": 2,
+  "customer_count": 300,
+  "rider_capacity": 2,
+  "location_successes": 3600,
+  "location_ingestion_per_second": 20.0,
+  "http_request_latency_ms": {
+    "p50": 287.309,
+    "p95": 1024.364,
+    "p99": 1541.85
+  },
+  "location_ingestion_latency_ms": {
+    "p50": 584.094,
+    "p95": 1289.699,
+    "p99": 1972.362
+  },
+  "ready_to_first_offer_http_observation_ms": {
+    "p50": 2214.013,
+    "p95": 4158.052,
+    "p99": 5180.521
+  },
+  "ready_to_assignment_http_observation_ms": {
+    "p50": 2534.834,
+    "p95": 4773.599,
+    "p99": 5996.054
+  },
+  "capacity_violation_samples_during_run": 0,
+  "max_capacity_violation_riders_during_run": 0,
+  "http_status_counts": {
+    "200": 11703,
+    "201": 300
+  },
+  "http_exceptions": 0,
+  "api_failures": 0,
+  "http_exception_details": [],
+  "http_failures_5xx": 0,
+  "queue_pending_summary": "[0,null,null,null]",
+  "worker_recovery": "Validated separately by Phase 4 worker restart/XAUTOCLAIM integration tests.",
+  "environment": "local Docker Compose; not a production capacity claim",
+  "unassigned_order_explanation": "Orders not assigned by the drain deadline had no nearby online rider with capacity, or were still waiting for the bounded retry window; inspect their dispatch_retry_at and offers rows."
+}

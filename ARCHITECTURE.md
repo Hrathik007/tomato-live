@@ -116,3 +116,11 @@ When provider use is unavailable, the same authorized data tools execute a deter
 - Customer support uses native function calls for tool selection and verified facts; the server renders critical text deterministically and falls back to the same tools when provider calls fail.
 - Batching and surge pricing are deliberately omitted so assignment/capacity invariants stay clear for the challenge walkthrough.
 
+
+## Phase 7 capacity and readiness
+
+Dispatch reads nearby rider capacity in batches, locks only the nearest eligible rider with `FOR UPDATE SKIP LOCKED`, and checks capacity again after acquiring that lock. Acceptance locks the order, offer and rider, checks the database clock and current location, and commits the assignment and event together. The offer lifetime is constrained to exactly 30 seconds. Locks remain the authority; the initial batch read is only a candidate filter.
+
+The API bounds concurrent DB-backed requests before they enter the sync thread pool. Support has a separate limit because provider calls can take seconds. SSE connections release their DB session before streaming. `/live` reports process liveness; `/ready` and `/health` check PostgreSQL and Redis. The API connection pool is bounded and Redis connections have timeouts. Redis uses AOF and a named volume in local Compose; PostgreSQL has its own named volume. Run migrations once before starting replicas in deployment.
+
+The initial migration contains a frozen schema so a new database can advance through every revision. See [PERFORMANCE.md](PERFORMANCE.md) for measurement methodology and [EVALUATOR_AUDIT.md](EVALUATOR_AUDIT.md) for contract differences.

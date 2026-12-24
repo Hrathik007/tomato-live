@@ -13,9 +13,9 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.auth import current_actor, issue_token, require_roles
@@ -52,6 +52,38 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="Tomato Live API", version="1.0.0", description=(
     "Order lifecycle, capacity-safe dispatch, rider locations and real-time tracking."),
     docs_url="/docs", redoc_url="/redoc", lifespan=lifespan)
+
+
+class RequestAdmission:
+    """Bound DB-backed requests before they occupy worker threads or connections.
+
+    Streaming connections have their own lifecycle and do not hold a DB session.
+    Support has a separate limit because provider calls can take seconds.
+    """
+    def __init__(self, app):
+        self.app = app
+        self.regular = asyncio.Semaphore(20)
+        self.support = asyncio.Semaphore(4)
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        if (scope["type"] != "http" or not path.startswith("/api/")
+                or path.endswith("/track")):
+            return await self.app(scope, receive, send)
+        limit = self.support if path == "/api/support/ask" else self.regular
+        try:
+            await asyncio.wait_for(limit.acquire(), timeout=15)
+        except TimeoutError:
+            response = JSONResponse(status_code=503, content={"error": {
+                "code": "service_busy", "message": "Please retry shortly", "details": None}})
+            return await response(scope, receive, send)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            limit.release()
+
+
+app.add_middleware(RequestAdmission)
 
 
 @app.exception_handler(HTTPException)
@@ -110,9 +142,22 @@ def can_read_order(actor: Actor, order: Order) -> bool:
 
 @app.get("/health")
 def health():
-    redis.ping()
-    with engine.connect() as connection:
-        connection.exec_driver_sql("SELECT 1")
+    return readiness()
+
+
+@app.get("/live")
+def liveness():
+    return {"status": "ok"}
+
+
+@app.get("/ready")
+def readiness():
+    try:
+        redis.ping()
+        with engine.connect() as connection:
+            connection.exec_driver_sql("SELECT 1")
+    except (RedisError, SQLAlchemyError):
+        raise HTTPException(503, "A required service is unavailable")
     return {"status": "ok"}
 
 
@@ -158,7 +203,7 @@ def create_order(body: OrderCreate, request: Request,
     if existing:
         if existing.request_hash != digest:
             raise HTTPException(409, "Idempotency-Key was already used for a different request")
-        return order_json(db.get(Order, existing.order_id))
+        return existing.response_payload or order_json(db.get(Order, existing.order_id))
     restaurant = db.get(Actor, body.restaurant_id)
     if not restaurant or restaurant.role != Role.restaurant:
         raise HTTPException(422, "restaurant_id must identify a restaurant")
@@ -168,17 +213,19 @@ def create_order(body: OrderCreate, request: Request,
     try:
         db.add(order)
         db.flush()
+        response_payload = order_json(order)
         db.add(IdempotencyKey(key=idempotency_key, customer_id=actor.id,
-                              request_hash=digest, order_id=order.id))
+                              request_hash=digest, order_id=order.id,
+                              response_payload=response_payload))
         event(db, order, "order.created", actor=actor)
         db.commit()
     except IntegrityError:
         db.rollback()
         existing = db.get(IdempotencyKey, (actor.id, idempotency_key))
         if existing and existing.request_hash == digest:
-            return order_json(db.get(Order, existing.order_id))
+            return existing.response_payload or order_json(db.get(Order, existing.order_id))
         raise HTTPException(409, "Idempotency-Key conflict")
-    return order_json(order)
+    return response_payload
 
 
 @app.post("/api/payments/webhook")
