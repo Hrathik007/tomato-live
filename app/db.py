@@ -8,8 +8,9 @@ class Base(DeclarativeBase):
     pass
 
 
-engine = create_engine(settings.database_url, pool_pre_ping=True, pool_size=16,
-                       max_overflow=8, pool_timeout=10, pool_recycle=1800)
+engine = create_engine(settings.database_url, pool_pre_ping=True, pool_size=settings.db_pool_size,
+                       max_overflow=settings.db_max_overflow, pool_timeout=10, pool_recycle=1800,
+                       hide_parameters=True)
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 
 

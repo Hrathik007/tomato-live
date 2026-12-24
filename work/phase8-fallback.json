@@ -1,0 +1,46 @@
+{
+  "http_status": 200,
+  "latency_ms": 265.3,
+  "response_source": "deterministic_fallback",
+  "fallback_reason": "provider_unavailable_or_malformed",
+  "model_tools_called": [],
+  "grounded": true,
+  "answer": "A reliable arrival estimate is unavailable because fresh rider or route information is missing.",
+  "facts": {
+    "order_id": "808f5b57-d5c4-4790-b34c-9b5190b04ee9",
+    "status": "PLACED",
+    "payment_status": "PENDING",
+    "rider_id": null,
+    "rider_assigned": false,
+    "rider_online": false,
+    "location_fresh": false,
+    "rider_location": null,
+    "last_seen_at": null,
+    "eta_seconds": null,
+    "eta_minutes": null,
+    "eta_available": false,
+    "timeline": {
+      "created_at": "2026-12-24T14:52:23.945799+00:00"
+    },
+    "delay_classification": {
+      "reason_code": "ON_TRACK",
+      "explanation": "Payment is pending, but its configured delay threshold has not elapsed.",
+      "evidence": [
+        {
+          "payment_status": "PENDING",
+          "age_seconds": 0,
+          "threshold_seconds": 300
+        }
+      ],
+      "relevant_timestamps": {
+        "created_at": "2026-12-24T14:52:23.945799+00:00"
+      },
+      "classified_at": "2026-12-24T14:52:24.226840+00:00",
+      "current_stage": "PLACED",
+      "eta_seconds": null,
+      "eta_available": false,
+      "rider_location_fresh": false,
+      "_tool_name": "classify_delay_reason"
+    }
+  }
+}

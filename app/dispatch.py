@@ -19,6 +19,26 @@ def active_load(db: Session, rider_id: str) -> int:
     return int(active_orders + pending_offers)
 
 
+def candidate_availability(db: Session, order: Order, tried: set, now, radius: float):
+    candidates = redis.geosearch(RIDER_GEO_KEY, longitude=float(order.delivery_lng),
+                                 latitude=float(order.delivery_lat), radius=radius,
+                                 unit="km", withdist=True, sort="ASC",
+                                 count=settings.dispatch_candidate_limit)
+    nearest = [rid for rid, _distance in candidates if rid not in tried]
+    ids = fresh_candidate_ids(nearest)
+    capacities = dict(db.execute(select(Actor.id, Actor.capacity).where(
+        Actor.id.in_(ids), Actor.role == Role.rider)).all()) if ids else {}
+    active_counts = dict(db.execute(select(OrderAssignment.rider_id, func.count()).where(
+        OrderAssignment.rider_id.in_(ids), OrderAssignment.released_at.is_(None))
+        .group_by(OrderAssignment.rider_id)).all()) if ids else {}
+    pending_counts = dict(db.execute(select(Offer.rider_id, func.count()).where(
+        Offer.rider_id.in_(ids), Offer.state == OfferState.PENDING.value,
+        Offer.expires_at > now).group_by(Offer.rider_id)).all()) if ids else {}
+    free = {rid: max(0, cap - active_counts.get(rid, 0) - pending_counts.get(rid, 0))
+            for rid, cap in capacities.items()}
+    return [rid for rid in ids if free.get(rid, 0) > 0], sum(free.values())
+
+
 def make_offer(db: Session, order_id: str) -> str | None:
     order = db.scalar(select(Order).where(Order.id == order_id).with_for_update())
     if not order or order.status != OrderStatus.READY or order.rider_id:
@@ -34,26 +54,20 @@ def make_offer(db: Session, order_id: str) -> str | None:
         pending.responded_at = now
         db.flush()
     tried = set(db.scalars(select(Offer.rider_id).where(Offer.order_id == order_id)))
-    candidates = redis.geosearch(RIDER_GEO_KEY, longitude=float(order.delivery_lng),
-                                 latitude=float(order.delivery_lat), radius=settings.dispatch_radius_km,
-                                 unit="km", withdist=True, sort="ASC",
-                                 count=settings.dispatch_candidate_limit)
-    nearest = [rider_id for rider_id, _distance in candidates if rider_id not in tried]
-    online_ids = fresh_candidate_ids(nearest)
-    # Read approximate availability in batches, then lock only the nearest
-    # eligible rider. Locking every nearby rider serializes unrelated orders.
-    ids = online_ids
-    capacities = dict(db.execute(select(Actor.id, Actor.capacity).where(
-        Actor.id.in_(ids), Actor.role == Role.rider)).all()) if ids else {}
-    active_counts = dict(db.execute(select(OrderAssignment.rider_id, func.count()).where(
-        OrderAssignment.rider_id.in_(ids), OrderAssignment.released_at.is_(None))
-        .group_by(OrderAssignment.rider_id)).all()) if ids else {}
-    pending_counts = dict(db.execute(select(Offer.rider_id, func.count()).where(
-        Offer.rider_id.in_(ids), Offer.state == OfferState.PENDING.value,
-        Offer.expires_at > now)
-        .group_by(Offer.rider_id)).all()) if ids else {}
-    eligible = [rid for rid in online_ids if rid in capacities and
-                active_counts.get(rid, 0) + pending_counts.get(rid, 0) < capacities[rid]]
+    eligible, free_slots = candidate_availability(db, order, tried, now, settings.dispatch_radius_km)
+    if (not eligible and settings.surge_dispatch_enabled
+            and settings.surge_max_radius_km > settings.dispatch_radius_km):
+        # Count actual unassigned READY orders in the expanded service area.
+        # The latitude bound reduces the rows fetched and also works near the dateline.
+        latitude = float(order.delivery_lat)
+        latitude_delta = settings.surge_max_radius_km / 110.0
+        nearby = db.execute(select(Order.delivery_lat, Order.delivery_lng).where(
+            Order.status == OrderStatus.READY, Order.rider_id.is_(None),
+            Order.delivery_lat.between(latitude - latitude_delta, latitude + latitude_delta)))
+        demand = sum(haversine_km(latitude, float(order.delivery_lng), float(lat), float(lng))
+                     <= settings.surge_max_radius_km for lat, lng in nearby)
+        if demand / max(1, free_slots) >= settings.surge_demand_ratio:
+            eligible, _ = candidate_availability(db, order, tried, now, settings.surge_max_radius_km)
     rider = db.scalar(select(Actor).where(Actor.id.in_(eligible), Actor.role == Role.rider)
         .order_by(case({rid: i for i, rid in enumerate(eligible)}, value=Actor.id))
         .limit(1).with_for_update(skip_locked=True)) if eligible else None

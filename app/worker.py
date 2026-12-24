@@ -11,7 +11,7 @@ from sqlalchemy import exists, func, or_, select
 
 from app.db import SessionLocal
 from app.dispatch import expire_offers, make_offer
-from app.infra import (DISPATCH_DEADLETTER_STREAM, DISPATCH_RETRY_KEY_PREFIX,
+from app.infra import (DISPATCH_DEADLETTER_STREAM, DISPATCH_RETRY_KEY_PREFIX, enqueue_dispatch,
                        DISPATCH_STREAM, TRACK_CHANNEL_PREFIX, redis)
 from app.config import settings
 from app.location import remove_stale_locations
@@ -65,9 +65,7 @@ def relay_outbox(limit=100):
             .with_for_update(skip_locked=True).limit(limit)))
         for row in rows:
             if row.event_type == "dispatch.ready":
-                redis.xadd(DISPATCH_STREAM, {"order_id": row.aggregate_id,
-                           "outbox_id": row.id, "retry": "0"},
-                           maxlen=100000, approximate=True)
+                enqueue_dispatch(row.aggregate_id)
             elif row.event_type == "tracking.publish":
                 payload = {**row.payload, "event_id": row.id}
                 redis.publish(TRACK_CHANNEL_PREFIX + row.aggregate_id,

@@ -16,9 +16,10 @@ Source: the original assessment text supplied with this project, section 3 and s
 | `POST /api/support/ask` | `order_id`, `question`; grounded answer and source metadata, resource-scoped allowlisted tools `get_order_status`, `get_rider_location`, `get_order_eta`, `get_order_timeline`, `classify_delay_reason`. Phase 6 tests and Phase 7 live Gemini checks. |
 | `/docs` and errors | OpenAPI is available; errors use `error.code`, `error.message`, and `error.details`. Validation tests cover malformed inputs. |
 
-## Implementation differences and limits
+## Implementation and limits
 
-- Dispatch uses Redis Streams consumer groups with an outbox and reclaim logic, rather than Celery. Maintenance and expiration run in the worker loop rather than a separate scheduler process. These are functional alternatives; the assessment explicitly names Celery, so confirm acceptance with the evaluator if it checks the stack itself.
-- JWTs are issued by the evaluation hook and the admin bootstrap command. There is no password registration or login flow; no user passwords are stored.
-- Request correlation IDs and fully structured application logging remain deployment work. The local signed payment endpoint is a simulation, not a payment provider integration.
-- The assessment webhook secret was present in older reachable Git blobs. Current tracked files do not contain the configured secret. See the security section in `PERFORMANCE.md` before publishing.
+- The assessment explicitly names Celery, a Celery queue and a worker startup command. The default runtime now uses Celery with Redis. A separate maintenance process relays outbox events and handles expiry and recovery.
+- The assessment requests secure password hashing for stored passwords. This implementation stores no passwords and provides evaluator-issued JWTs plus an admin bootstrap command. Password registration and login endpoints are not implemented.
+- Structured request correlation logs include request ID, order ID where available, route, status and duration. Dispatch logs include the job ID. Logs omit request bodies and credentials.
+- Redis-backed rate limiting is implemented. Optional surge-aware dispatch expands the radius based on actual demand and available slots. Multi-order route batching and route-aware ETA remain deferred.
+- The evaluator webhook value is configured privately. Historical publication refs were rewritten to remove credentials while preserving the commit sequence. See [PERFORMANCE.md](PERFORMANCE.md) and [RAILWAY_DEPLOYMENT.md](RAILWAY_DEPLOYMENT.md) for verification and deployment limits.

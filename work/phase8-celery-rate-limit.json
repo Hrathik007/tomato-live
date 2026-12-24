@@ -1,0 +1,9 @@
+{
+  "rate_limit_successes": 3,
+  "rate_limit_429s": 9,
+  "window_reset": true,
+  "celery_worker_restart_recovered": true,
+  "duplicate_dispatch_tasks": 10,
+  "concurrent_idempotent_accepts": 10,
+  "delivered": true
+}

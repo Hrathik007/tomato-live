@@ -10,7 +10,7 @@ sequenceDiagram
     participant API
     participant PG as PostgreSQL
     participant Relay as Outbox relay / worker
-    participant Redis as Redis Streams + GEO
+    participant Redis as Redis broker + GEO
     participant Rider
     Restaurant->>API: Change order to READY
     API->>PG: Lock order; commit READY + dispatch.ready outbox row
@@ -83,7 +83,7 @@ The report records HTTP status/failure counts, end-to-end dispatch percentiles, 
 
 ## A reviewer demo
 
-1. Show `order_assignments` and the partial unique index in PostgreSQL, then explain why the database row lock is necessary even with Redis Streams.
+1. Show `order_assignments` and the partial unique index in PostgreSQL, then explain why the database row lock is necessary even with a message broker.
 2. Start two worker containers and create one paid READY order. Explain how transactional outbox publication avoids losing the dispatch event if the API exits after the READY transaction.
 3. Show two simultaneous requests accepting the same offer. Both receive the same successful response, while PostgreSQL contains one accepted offer and one assignment.
 4. Fill a rider's capacity with two pending offers. A third order waits; after one active assignment is delivered and released, retrying dispatch can use that free slot.
@@ -191,3 +191,15 @@ The main walkthrough points are the actor/order reauthorization in `app/ai/tools
 3. Open [PERFORMANCE.md](PERFORMANCE.md) for measured results and limitations. Explain why the dispatch worker locks one rider and rechecks capacity, and why the server bounds requests before opening database sessions.
 4. With a locally configured Gemini key, run `PYTHONPATH=. .venv/bin/python scripts/verify_gemini.py`. It creates a real assigned order, asks ETA, location and delay questions, and checks `llm_tool_call` and the selected tool for each.
 5. Run `PYTHONPATH=. .venv/bin/python scripts/audit_secrets.py` before publication. It scans reachable Git blobs without printing secret values. Resolve any findings before a push.
+
+
+## Phase 8 review
+
+1. Start the local stack with `docker compose up -d --build --wait --scale dispatch-worker=2`. Check `/live`, `/ready` and `/docs`.
+2. Trace a READY transition through the PostgreSQL outbox, the maintenance relay, Celery and the locked offer creation transaction. Explain why duplicate tasks are safe and why the 30-second expiry uses database time.
+3. Run `PYTHONPATH=. .venv/bin/python scripts/run_integration.py` for the isolated HTTP and PostgreSQL/Redis regression suite. Historical stream-specific tests use the legacy backend in that disposable project.
+4. The separate Celery and rate-limit verification script requires an isolated Compose project configured as described in its module docstring. It stops and restarts that project's workers, sends duplicate tasks, and tests simultaneous acceptance.
+5. Show the simulator reports and [PERFORMANCE.md](PERFORMANCE.md). Explain the difference between database timestamps and HTTP observation latency.
+6. Show the live Gemini and fallback reports in `work/phase8-gemini.json` and `work/phase8-fallback.json`. The reports omit credentials.
+7. Review the optional surge formula in [ARCHITECTURE.md](ARCHITECTURE.md). Route batching remains deferred because a route sequence and detour-aware ETA must be validated alongside the existing capacity locks.
+8. Review [RAILWAY_DEPLOYMENT.md](RAILWAY_DEPLOYMENT.md), then run the secret audit against all publication refs and the working tree. Cloud deployment and GitHub publication require approval.

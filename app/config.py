@@ -1,4 +1,4 @@
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -7,13 +7,25 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+psycopg://tomato:REPLACE_DATABASE_PASSWORD@localhost:5432/tomato"
     redis_url: str = "redis://localhost:6379/0"
+    dispatch_backend: str = "celery"
+    db_pool_size: int = Field(default=16, ge=1, le=100)
+    db_max_overflow: int = Field(default=8, ge=0, le=100)
+    rate_limit_enabled: bool = True
+    rate_limit_window_seconds: int = Field(default=60, ge=1, le=3600)
+    rate_limit_per_minute: int = Field(default=600, ge=1)
+    rate_limit_location_per_minute: int = Field(default=120, ge=1)
+    rate_limit_support_per_minute: int = Field(default=30, ge=1)
+    rate_limit_eval_per_minute: int = Field(default=120, ge=1)
     jwt_secret: str = "dev-only-change-this-secret"
     jwt_expire_minutes: int = 10080
     webhook_secret: str = "replace-with-a-private-webhook-secret"
     webhook_timestamp_tolerance_seconds: int = 300
     enable_eval_hooks: bool = Field(default=False, validation_alias=AliasChoices(
         "ENABLE_EVAL_HOOKS", "EVAL_ACTORS_ENABLED"))
-    dispatch_radius_km: float = 8.0
+    dispatch_radius_km: float = Field(default=8.0, gt=0)
+    surge_dispatch_enabled: bool = False
+    surge_max_radius_km: float = Field(default=12.0, gt=0)
+    surge_demand_ratio: float = Field(default=1.5, ge=1)
     offer_ttl_seconds: int = Field(default=30, ge=30, le=30)
     dispatch_retry_base_seconds: int = 2
     dispatch_retry_max_seconds: int = 60
@@ -42,6 +54,13 @@ class Settings(BaseSettings):
     pickup_delay_threshold_seconds: int = Field(default=600, ge=1)
     delivery_delay_threshold_seconds: int = Field(default=1200, ge=1)
     app_env: str = "development"
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def normalize_database_url(cls, value):
+        if isinstance(value, str) and value.startswith(("postgres://", "postgresql://")):
+            return "postgresql+psycopg://" + value.split("://", 1)[1]
+        return value
 
 
 settings = Settings()

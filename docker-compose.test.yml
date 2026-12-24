@@ -2,12 +2,19 @@
 services:
   api:
     environment:
+      DISPATCH_BACKEND: streams
+      RATE_LIMIT_ENABLED: "false"
       ENABLE_EVAL_HOOKS: "true"
       AI_ENABLED: "false"
   dispatch-worker:
+    command: python -m app.worker
+    healthcheck: {disable: true}
     environment:
+      DISPATCH_BACKEND: streams
       ENABLE_EVAL_HOOKS: "true"
       AI_ENABLED: "false"
+  maintenance:
+    profiles: ["celery"]
   postgres:
     ports: ["127.0.0.1:${TEST_POSTGRES_PORT:?set TEST_POSTGRES_PORT}:5432"]
   redis:

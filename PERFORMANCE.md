@@ -4,7 +4,7 @@
 
 The local measurements use Python 3.12, Docker Compose on Apple Silicon, PostgreSQL 16 and Redis 7, one API process and two dispatch workers. The simulator uses real HTTP, signed payment webhooks and five-second GPS updates. It polls offers, accepts them, and advances orders through pickup and delivery. Database queries measure READY-to-first-offer and READY-to-assignment using server timestamps; HTTP observations include client queueing and polling delay. Percentiles describe completed observations and do not account for unassigned orders, so read them alongside completion counts.
 
-The matched runs use 300 orders generated over 120 seconds, 100 riders with capacity two, two restaurants, 300 customers, a 60-second drain, a two-second offer poll and client concurrency 40. Each run uses a fresh Compose database and Redis. The baseline is the approved `7d39534` application with only its initial migration corrected so a fresh database can be created; the optimized run uses the Phase 7 application. Both use the same simulator and local machine. Random routes and scheduling can still vary between runs. These are local observations, not production capacity guarantees.
+The matched runs use 300 orders generated over 120 seconds, 100 riders with capacity two, two restaurants, 300 customers, a 60-second drain, a two-second offer poll and client concurrency 40. Each run uses a fresh Compose database and Redis. The baseline is the approved pre-rewrite `7d39534` application with only its initial migration corrected so a fresh database can be created; the optimized run uses the Phase 7 application. Both use the same simulator and local machine. Random routes and scheduling can still vary between runs. These are local observations, not production capacity guarantees.
 
 ## Prior measurements and investigation
 
@@ -38,14 +38,39 @@ The default 200-order, 100-rider scenario also completed 200/200 deliveries with
 
 The local `gemini-3.5-flash-lite` endpoint selected `get_order_eta`, `get_rider_location` and `classify_delay_reason` for the respective questions. All three returned HTTP 200, `llm_tool_call`, and grounded answers. Measured endpoint latencies were 1,492.4 ms, 5,792.6 ms and 2,308.2 ms. The delay example reported the order within the pickup threshold; it did not invent a delay. Sanitized evidence is in `work/phase7-gemini.json`.
 
-## Security and deployment limits
+## Phase 8 security and deployment
 
-`python scripts/audit_secrets.py` scans blobs reachable from all Git refs for credential patterns and exact configured local secrets without printing values. On this repository it found **four historical blobs** containing the configured webhook value, including an earlier source default, example and documentation. The current tracked tree contains no configured webhook or Gemini key. The local JWT value matches a documented development placeholder; replace it with a private random value before deployment. The historical webhook value must be treated as exposed: coordinate rotation with the evaluator if permitted, and obtain approval for any history cleanup. History has not been rewritten and nothing has been pushed. The audit exits nonzero while the historical finding remains. Pattern scans cannot detect every possible secret.
+The original evaluator signing value was present in historical Git blobs. It matched the value supplied in the assessment. The exact value is retained privately for evaluator compatibility. The authorized history rewrite removed it and historical local database credentials from the publication ref. A private full-history bundle is stored outside the repository. The eight original commit messages and dates were preserved and commit IDs changed.
 
-Local Compose persists PostgreSQL and Redis AOF in named volumes and checks dependency readiness. API startup applies migrations; for multiple production replicas run migrations once as a release step. `/live` checks the process and `/ready` checks dependencies. Configure private environment secrets, TLS, SSE proxy buffering, backups, Redis durability and connection limits in the target platform. Railway deployment, failover, sustained city scale and production security have not been verified. Redis Streams replace Celery and the worker runs maintenance; see `EVALUATOR_AUDIT.md` for assessment differences.
+The audit scans reachable blobs, commit and tag contents, historical environment filenames, and optionally the publishable working tree. It compares locally configured and privately supplied credentials without printing their values. Pattern checks cannot identify every possible unknown secret. No push or deployment has been performed.
 
-A fresh database reached `0005_idempotency_response (head)`, and `alembic check` reported no new upgrade operations. `/live` and `/ready` returned HTTP 200 and Redis returned PONG. The new idempotency snapshot applies to newly created keys; older keys have no original snapshot and retain the previous replay behavior.
+The default runtime uses Celery and a separate maintenance process. Local Compose persists PostgreSQL and Redis AOF in named volumes. Railway uses a pre-deploy migration command and private service references. Cloud provisioning, proxy behavior, failover and production capacity remain unverified. See [RAILWAY_DEPLOYMENT.md](RAILWAY_DEPLOYMENT.md).
 
-## Regression verification
+## Phase 8 verification
 
-`PYTHONPATH=. .venv/bin/python scripts/run_integration.py` completed with **53 passed, 0 failed** (exit 0). The isolated Compose suite exercises real HTTP, PostgreSQL and Redis, including concurrent idempotency, offer acceptance, capacity, expiry, worker recovery, SSE and the original-response replay check. Tests deliberately stop services only in the disposable project.
+The isolated two-worker Celery check passed a worker stop/restart recovery, ten duplicate dispatch tasks, ten concurrent idempotent accepts, and delivery. Twelve simultaneous evaluation requests yielded three successes and nine HTTP 429 responses with a successful window reset. The test uses a deliberately low limit of three per two seconds.
+
+Live Gemini selected the expected ETA, rider location and delay tools with grounded `llm_tool_call` responses. Measured endpoint latencies were 4,439.6 ms, 5,650.5 ms and 4,040.0 ms. See [work/phase8-gemini.json](work/phase8-gemini.json). The unreachable-provider check returned a grounded deterministic fallback in 265.3 ms. See [work/phase8-fallback.json](work/phase8-fallback.json).
+
+Fresh PostgreSQL databases were migrated through the current Alembic head during isolated Compose startup. `alembic check` reported no new upgrade operations. The local `/live`, `/ready`, `/docs` and `/openapi.json` endpoints returned 200 with request IDs.
+
+## Phase 8 workload results
+
+The clean runs used the final Celery image with two dispatch workers, one API and one maintenance process on local Apple Silicon Docker Compose. The simulator used 100 riders, capacity two, two restaurants, five-second GPS updates, a two-second offer poll and client concurrency 40. The 200-order run generated orders over 60 seconds with a 60-second drain. The 300-order run generated orders over 120 seconds with a 60-second drain. Separate geographic cells avoided overlap with existing riders. The local database was reused across runs. These runs are not controlled comparisons with the fresh-database Phase 7 benchmark.
+
+| Metric | Phase 8 200 | Phase 8 300 |
+| --- | ---: | ---: |
+| Created / assigned / delivered | 200 / 200 / 200 | 300 / 300 / 300 |
+| READY to first offer p95 / p99 | 1,115 / 1,247 ms | 1,081 / 1,206 ms |
+| READY to accepted assignment p95 / p99 | 6,294 / 7,911 ms | 5,091 / 5,483 ms |
+| GPS request p50 / p95 / p99 | 889 / 1,591 / 1,835 ms | 870 / 1,719 / 1,913 ms |
+| Successful GPS requests per second | 20.0 | 20.0 |
+| HTTP exceptions / 5xx / API failures | 0 / 0 / 0 | 0 / 0 / 0 |
+| Duplicate / capacity / unauthorized / expired accepts | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
+| Expired offers | 0 | 0 |
+
+The 300-order run ended with zero queued and unacknowledged Celery tasks. The 200-order report uses the older stream-queue diagnostic, which does not measure Celery backlog. Raw clean reports are [200 orders](work/phase8-clean-200.json) and [300 orders](work/phase8-clean-300.json).
+
+Compared with the historical Phase 4 assignment p95 of 32,677 ms and p99 of 37,409 ms, the Phase 8 300-order run recorded 5,091 ms and 5,483 ms. The workloads and harnesses differ. The Phase 7 matched final run recorded 4,182 ms and 5,320 ms, with GPS p95 1,250 ms. Phase 8 recorded higher assignment p95 and GPS p95 in this local run. The measurements do not isolate the impact of Celery, logging, rate limiting or host load. No GPS connection exceptions occurred in the clean runs.
+
+The full isolated regression run passed 54 tests with zero failures. It includes the historical Streams-specific tests and the new real PostgreSQL/Redis surge test. The separate Celery recovery and concurrency check covers the default broker path. The final logging-enabled image also passed the full 54-test regression run in 166.38 seconds. A live order and dispatch smoke test verified structured request, order and job IDs.

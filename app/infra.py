@@ -19,6 +19,13 @@ def location_key(rider_id: str) -> str:
 
 
 def enqueue_dispatch(order_id: str, retry: bool = False) -> None:
+    from app.config import settings
+    if settings.dispatch_backend == "celery":
+        from app.celery_app import dispatch_order
+        dispatch_order.apply_async(args=[order_id], retry=True)
+        return
+    if settings.dispatch_backend != "streams":
+        raise ValueError("Unsupported dispatch backend")
     redis.xadd(DISPATCH_STREAM, {"order_id": order_id, "retry": "1" if retry else "0"},
                maxlen=100000, approximate=True)
 

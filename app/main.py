@@ -5,6 +5,7 @@ import logging
 import re
 import time
 import asyncio
+import uuid
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
@@ -44,9 +45,17 @@ Transitions = {
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    if settings.app_env == "production" and settings.jwt_secret == "dev-only-change-this-secret":
-        raise RuntimeError("Set a private JWT_SECRET before starting in production")
-    yield
+    if settings.app_env == "production":
+        if (len(settings.jwt_secret) < 32 or settings.jwt_secret in {
+                "dev-only-change-this-secret", "replace-with-a-long-random-secret"}):
+            raise RuntimeError("Set a private JWT_SECRET before starting in production")
+        if settings.webhook_secret.startswith(("replace-", "REDACTED_")):
+            raise RuntimeError("Set WEBHOOK_SECRET before starting in production")
+    try:
+        yield
+    finally:
+        redis.close()
+        engine.dispose()
 
 
 app = FastAPI(title="Tomato Live API", version="1.0.0", description=(
@@ -84,6 +93,50 @@ class RequestAdmission:
 
 
 app.add_middleware(RequestAdmission)
+from app.rate_limit import RateLimit
+app.add_middleware(RateLimit)
+
+
+class RequestCorrelation:
+    """Log request metadata without headers, bodies, query strings or credentials."""
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        headers = dict(scope.get("headers", []))
+        try:
+            request_id = str(uuid.UUID(headers.get(b"x-request-id", b"").decode()))
+        except (ValueError, UnicodeError):
+            request_id = str(uuid.uuid4())
+        scope.setdefault("state", {})["request_id"] = request_id
+        started, status = time.perf_counter(), 500
+
+        async def correlated_send(message):
+            nonlocal status
+            if message["type"] == "http.response.start":
+                status = message["status"]
+                message["headers"] = [*message.get("headers", []),
+                                      (b"x-request-id", request_id.encode())]
+            await send(message)
+
+        try:
+            await self.app(scope, receive, correlated_send)
+        finally:
+            route = getattr(scope.get("route"), "path", "<unmatched>")
+            raw_order_id = (scope.get("path_params", {}).get("order_id")
+                            or scope.get("state", {}).get("order_id"))
+            try:
+                order_id = str(uuid.UUID(str(raw_order_id))) if raw_order_id else None
+            except ValueError:
+                order_id = None
+            log.info(json.dumps({"event": "http_request", "request_id": request_id,
+                "order_id": order_id, "method": scope["method"], "route": route, "status": status,
+                "duration_ms": round((time.perf_counter() - started) * 1000, 2)}))
+
+
+app.add_middleware(RequestCorrelation)
 
 
 @app.exception_handler(HTTPException)
@@ -203,6 +256,7 @@ def create_order(body: OrderCreate, request: Request,
     if existing:
         if existing.request_hash != digest:
             raise HTTPException(409, "Idempotency-Key was already used for a different request")
+        request.state.order_id = existing.order_id
         return existing.response_payload or order_json(db.get(Order, existing.order_id))
     restaurant = db.get(Actor, body.restaurant_id)
     if not restaurant or restaurant.role != Role.restaurant:
@@ -219,10 +273,12 @@ def create_order(body: OrderCreate, request: Request,
                               response_payload=response_payload))
         event(db, order, "order.created", actor=actor)
         db.commit()
+        request.state.order_id = order.id
     except IntegrityError:
         db.rollback()
         existing = db.get(IdempotencyKey, (actor.id, idempotency_key))
         if existing and existing.request_hash == digest:
+            request.state.order_id = existing.order_id
             return existing.response_payload or order_json(db.get(Order, existing.order_id))
         raise HTTPException(409, "Idempotency-Key conflict")
     return response_payload

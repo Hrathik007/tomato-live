@@ -1,0 +1,53 @@
+{
+  "orders_created": 2,
+  "orders_assigned": 2,
+  "database_invariants": "unavailable in HTTP-only mode",
+  "configured_orders": 2,
+  "generation_window_seconds": 2,
+  "center": {
+    "lat": 51.5,
+    "lng": -0.12
+  },
+  "actual_generation_seconds": 1.08,
+  "rider_gps_cadence_seconds": 5,
+  "rider_count": 2,
+  "restaurant_count": 1,
+  "customer_count": 2,
+  "rider_capacity": 2,
+  "location_successes": 4,
+  "location_ingestion_per_second": 0.57,
+  "http_request_latency_ms": {
+    "p50": 34.64,
+    "p95": 116.319,
+    "p99": 128.151
+  },
+  "location_ingestion_latency_ms": {
+    "p50": 20.301,
+    "p95": 105.966,
+    "p99": 105.966
+  },
+  "ready_to_first_offer_http_observation_ms": {
+    "p50": 1239.23,
+    "p95": 1239.23,
+    "p99": 1239.23
+  },
+  "ready_to_assignment_http_observation_ms": {
+    "p50": 1275.494,
+    "p95": 1275.494,
+    "p99": 1275.494
+  },
+  "capacity_violation_samples_during_run": null,
+  "max_capacity_violation_riders_during_run": null,
+  "http_status_counts": {
+    "200": 27,
+    "201": 2
+  },
+  "http_exceptions": 0,
+  "api_failures": 0,
+  "http_exception_details": [],
+  "http_failures_5xx": 0,
+  "queue_pending_summary": "unavailable",
+  "worker_recovery": "Validated separately by Phase 4 worker restart/XAUTOCLAIM integration tests.",
+  "environment": "HTTP-only target; database invariants unverified",
+  "unassigned_order_explanation": "Orders not assigned by the drain deadline had no nearby online rider with capacity, or were still waiting for the bounded retry window; inspect their dispatch_retry_at and offers rows."
+}

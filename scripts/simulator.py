@@ -58,7 +58,7 @@ class Runner:
         self.capacity_violation_samples = 0
         self.max_capacity_violation_riders = 0
         self.stop_at = None
-        self.dispatch_recovery = "Validated separately by Phase 4 worker restart/XAUTOCLAIM integration tests."
+        self.dispatch_recovery = "Validated separately by the Phase 8 Celery restart and duplicate-task check."
 
     async def request(self, method, path, **kwargs):
         started = time.perf_counter()
@@ -233,6 +233,9 @@ print(json.dumps({{'orders_created': total, 'orders_ready': ready, 'orders_assig
 async def main(defaults=None):
     global CENTER
     parser = argparse.ArgumentParser()
+    parser.add_argument("--base-url", default=BASE_URL, help="Target API URL")
+    parser.add_argument("--http-only", action="store_true",
+                        help="Avoid local Docker diagnostics for a remote API")
     parser.add_argument("--orders", type=int, default=200)
     parser.add_argument("--riders", type=int, default=100)
     parser.add_argument("--restaurants", type=int, default=2)
@@ -255,7 +258,7 @@ async def main(defaults=None):
         parser.error("center must be within latitude +/-89 and longitude +/-179")
     CENTER = {"lat": args.center_lat, "lng": args.center_lng}
     limits = httpx.Limits(max_connections=args.concurrency, max_keepalive_connections=args.concurrency, keepalive_expiry=2)
-    async with httpx.AsyncClient(base_url=BASE_URL, timeout=30, limits=limits) as client:
+    async with httpx.AsyncClient(base_url=args.base_url, timeout=30, limits=limits) as client:
         runner = Runner(client, args.concurrency)
         runner.rider_count, runner.restaurant_count = args.riders, args.restaurants
         runner.customer_count, runner.capacity = args.customers, args.capacity
@@ -264,8 +267,9 @@ async def main(defaults=None):
         started = time.monotonic()
         runner.stop_at = started + args.duration_seconds + args.drain_seconds
         loops = [asyncio.create_task(rider_gps_loop(runner, riders)),
-                 asyncio.create_task(rider_offer_loop(runner, riders)),
-                 asyncio.create_task(monitor_capacity(runner))]
+                 asyncio.create_task(rider_offer_loop(runner, riders))]
+        if not args.http_only:
+            loops.append(asyncio.create_task(monitor_capacity(runner)))
 
         async def generate_orders():
             tasks = []
@@ -286,10 +290,18 @@ async def main(defaults=None):
         if time.monotonic() < runner.stop_at:
             await asyncio.sleep(runner.stop_at - time.monotonic())
         await asyncio.gather(*loops)
-    db_metrics = await asyncio.to_thread(database_metrics, runner.orders)
+    db_metrics = ({"orders_created": len(runner.orders), "orders_assigned": len(runner.assigned_at),
+                   "database_invariants": "unavailable in HTTP-only mode"} if args.http_only
+                  else await asyncio.to_thread(database_metrics, runner.orders))
     try:
-        pending = docker("exec", "-T", "redis", "redis-cli", "--json", "XPENDING",
-                         "tomato:dispatch", "dispatch-workers")
+        if args.http_only:
+            raise RuntimeError("Local queue diagnostics disabled")
+        pending = {
+            "queued_tasks": json.loads(docker("exec", "-T", "redis", "redis-cli",
+                                               "--json", "LLEN", "tomato-dispatch")),
+            "unacknowledged_tasks": json.loads(docker("exec", "-T", "redis", "redis-cli",
+                                                       "--json", "HLEN", "unacked")),
+        }
     except Exception:
         pending = "unavailable"
     result = {**db_metrics, "configured_orders": args.orders,
@@ -308,14 +320,15 @@ async def main(defaults=None):
         "ready_to_assignment_http_observation_ms": percentiles([
             (runner.assigned_at[order_id] - runner.ready_at[order_id]) * 1000
             for order_id in runner.ready_at if order_id in runner.assigned_at]),
-        "capacity_violation_samples_during_run": runner.capacity_violation_samples,
-        "max_capacity_violation_riders_during_run": runner.max_capacity_violation_riders,
+        "capacity_violation_samples_during_run": None if args.http_only else runner.capacity_violation_samples,
+        "max_capacity_violation_riders_during_run": None if args.http_only else runner.max_capacity_violation_riders,
         "http_status_counts": dict(runner.statuses), "http_exceptions": runner.exceptions,
         "api_failures": runner.exceptions + sum(value for code, value in runner.statuses.items() if code >= 400),
         "http_exception_details": runner.exception_details,
         "http_failures_5xx": sum(value for code, value in runner.statuses.items() if code >= 500),
         "queue_pending_summary": pending, "worker_recovery": runner.dispatch_recovery,
-        "environment": "local Docker Compose; not a production capacity claim"}
+        "environment": ("HTTP-only target; database invariants unverified" if args.http_only
+                        else "local Docker Compose; not a production capacity claim")}
     result["unassigned_order_explanation"] = (
         "Orders not assigned by the drain deadline had no nearby online rider with capacity, "
         "or were still waiting for the bounded retry window; inspect their dispatch_retry_at and offers rows.")

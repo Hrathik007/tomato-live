@@ -146,3 +146,13 @@ Dispatch uses Redis Streams rather than Celery. Railway deployment remains unver
 - The final 300-order/100-rider/120-second workload delivered **300/300**, with zero recorded duplicate assignments, capacity violations, unauthorized assignments, successful expired accepts, expired offers, HTTP exceptions or 5xx responses. READY-to-assignment p50/p95/p99 was **2,588/4,182/5,320 ms**; GPS p95 was **1,250 ms** at **20.0 pings/s**. The default 200-order scenario delivered **200/200** with zero recorded violations or HTTP failures.
 - Live Gemini selected the expected ETA, rider location and delay tools, with grounded `llm_tool_call` responses. The Git history audit found the configured webhook value in four historical blobs; no key or current webhook value appears in the current tracked tree. Coordinate rotation and history cleanup before publication. No history was rewritten, and nothing was pushed or deployed.
 - Matched workload measurements and deployment limits are recorded in `PERFORMANCE.md` and `EVALUATOR_AUDIT.md`. Stop here for approval before any later work.
+
+
+## Phase 8 security, deployment and bonuses
+
+- Preserved the eight-commit development sequence while removing the evaluator webhook value and local database credentials from publication history. The original history was backed up privately outside the repository. Commit IDs changed during the authorized rewrite.
+- Added Celery dispatch with Redis, a separate maintenance process, request correlation, production secret validation, bounded pools, health checks, graceful process shutdown and Railway release instructions.
+- Added Redis atomic fixed-window limits and opt-in surge-aware radius expansion. Route-aware batching is deferred pending a validated route sequence and detour-aware ETA design.
+- Verified isolated worker recovery, duplicate dispatch tasks, concurrent acceptance, rate-limit reset, live Gemini tools and provider failure fallback. See [PERFORMANCE.md](PERFORMANCE.md) for runtime results and [RAILWAY_DEPLOYMENT.md](RAILWAY_DEPLOYMENT.md) for deployment limits.
+- Final isolated regression: 54 passed, 0 failed. Clean workloads delivered 200/200 and 300/300 orders with zero recorded invariant violations or HTTP failures. The final logging-enabled image passed the same 54 tests. A live logging smoke test verified request, order and dispatch job IDs.
+- No push or deployment was performed. The private backup and production secrets remain outside the repository.

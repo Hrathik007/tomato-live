@@ -38,3 +38,12 @@ The project owner should review and understand the implementation before submiss
 ## Phase 7 assistance and verification
 
 AI assistance reviewed dispatch locking, request admission, migrations, simulator metrics, test isolation, deployment configuration and evaluator contracts. It implemented the changes and ran the actual local Compose workloads and the isolated **53 passed, 0 failed** integration and concurrency suite described in `PERFORMANCE.md` and `IMPLEMENTATION_PLAN.md`. Gemini selected the expected native tools for ETA, rider location and delay questions; the sanitized report is `work/phase7-gemini.json`. No provider key or bearer token was included in the report. The Git history scan found an old configured webhook value in reachable history; it was not printed or added to the current tree. No history rewrite, push or deployment was performed. The project owner should review the security finding before publication.
+
+
+## Phase 8 assistance and verification
+
+The implementation added Celery dispatch, separate maintenance, Redis atomic request limits, request correlation, optional demand-based radius expansion, and Railway release instructions. The existing evaluator webhook value was preserved in private configuration. A strong production JWT was generated into a private file outside the repository.
+
+Live Gemini verification used the configured model through the OpenAI-compatible interface. The ETA, rider location and delay questions each returned a grounded `llm_tool_call` response with the expected tool. Sanitized results and measured latency are in [work/phase8-gemini.json](work/phase8-gemini.json). An intentionally unreachable provider returned a grounded deterministic fallback; see [work/phase8-fallback.json](work/phase8-fallback.json). No keys were included in those reports.
+
+The initial container verification found an unsupported Celery CLI flag and incompatible Redis client dependency. Both were corrected and the rebuilt two-worker stack passed recovery, concurrent acceptance and atomic rate-window checks. AI assistance was used for implementation, test design and documentation. The runtime evidence comes from executed tests and HTTP requests.

@@ -1,6 +1,6 @@
 # Tomato Live
 
-Order dispatch and live delivery tracking API for a single-city food delivery service. The API and dispatch worker are separate processes from the same image. PostgreSQL owns durable order/assignment state; Redis handles rider GEO lookup, the dispatch stream, and live fan-out.
+Order dispatch and live delivery tracking API for a single-city food delivery service. The API and dispatch worker are separate processes from the same image. PostgreSQL owns durable order/assignment state; Redis handles rider GEO lookup, the Celery broker, rate limiting, and live fan-out. A separate maintenance process relays the transactional outbox and handles expiry.
 
 ## Run locally
 
@@ -8,12 +8,14 @@ Requirements: Python 3.12 and Docker Desktop with Compose. On Apple Silicon, Doc
 
 ```sh
 cp -n .env.example .env
-docker compose up --build
+# Edit .env privately before starting. Set POSTGRES_PASSWORD and the matching
+# password in DATABASE_URL, JWT_SECRET, and the evaluator WEBHOOK_SECRET.
+docker compose up --build --wait
 ```
 
-The API is at `http://localhost:8000`; interactive OpenAPI is at [`/docs`](http://localhost:8000/docs). The example enables the evaluator actor hook for local evaluation. Set `WEBHOOK_SECRET` to the exact assessment value for evaluation, and set a private `JWT_SECRET` before exposing a deployment. For an existing database, schema updates run with `alembic upgrade head` before API startup. To stop: `docker compose down`; persisted local data stays in named volumes. Use `docker compose down -v` only when you intend to erase local data.
+The API is at `http://localhost:8000`; interactive OpenAPI is at [`/docs`](http://localhost:8000/docs). The example enables the evaluator actor hook for local evaluation. Set `WEBHOOK_SECRET` to the exact assessment value for evaluation, and set a private `JWT_SECRET` before exposing a deployment. Local Compose runs migrations before API startup. Railway uses a controlled pre-deploy migration step. To stop: `docker compose down`; persisted local data stays in named volumes. Use `docker compose down -v` only when you intend to erase local data.
 
-For local Python development, create `.venv` with Python 3.12, activate it, then run `python -m pip install -e '.[dev]'`. The Compose API and worker override database/Redis hostnames to `postgres` and `redis`; host-run Python uses the localhost URLs from `.env.example`.
+For local Python development, create `.venv` with Python 3.12, activate it, then run `python -m pip install -e '.[dev]'`. The Compose API and worker override database/Redis hostnames to `postgres` and `redis`; host-run Python needs reachable database and Redis URLs. The default Compose stack keeps those services private. The integration runner publishes temporary local ports for its own tests.
 
 Run all real HTTP, PostgreSQL, Redis and concurrency tests in a disposable Compose project:
 
@@ -56,7 +58,7 @@ The service rejects bad signatures, timestamps outside the configured tolerance 
 
 1. A customer creates an order using `POST /api/orders` with `Idempotency-Key`. The order starts `PLACED` with pending payment.
 2. A valid payment webhook marks payment successful but leaves the order `PLACED`. The restaurant explicitly changes it to `ACCEPTED` and then `READY` with `POST /api/orders/{id}/status`.
-3. The READY transition and `dispatch.ready` outbox row commit together. The worker relays outbox rows to Redis Streams, then selects the nearest online rider with capacity and creates a 30-second offer. The rider can inspect offers and accept one. On timeout, dispatch excludes that rider and offers the order to the next candidate.
+3. The READY transition and `dispatch.ready` outbox row commit together. Maintenance relays outbox rows to Celery on Redis, then dispatch workers select the nearest online rider with capacity and create a 30-second offer. The rider can inspect offers and accept one. On timeout, dispatch excludes that rider and offers the order to the next candidate.
 4. Riders send `POST /api/riders/{id}/location` pings (typically every five seconds). The API atomically updates current location and freshness in Redis without writing PostgreSQL per ping. Customers subscribe with `GET /api/orders/{id}/track` using `Accept: text/event-stream` and a Bearer JWT. Events include an order snapshot, current rider coordinates and a straight-line ETA estimate.
 5. The assigned rider advances the order through `PICKED_UP` and `DELIVERED`.
 
@@ -136,7 +138,7 @@ Defaults are 200 orders, 100 riders, two restaurants, 200 customers, a 60-second
 
 ## Feature status
 
-- Implemented: JWT bearer auth and customer/restaurant/rider/admin role checks; request validation; legal order state transitions; customer-scoped, request-hash idempotency; signed, conflict-detecting payment event replay protection; transactional outbox to Redis Streams and tracking Pub/Sub; atomic Redis GEO/current-location/last-seen updates; stale rider exclusion after 60 seconds; bounded nearest-first dispatch with batch capacity reads; 30-second expiring offers; database-backed capacity reservations and active assignments with PostgreSQL locking/uniqueness; bounded dispatch retries and stream dead-letter recovery; SSE tracking with ETA; authorized AI function tools with deterministic delay classification and grounded fallback; OpenAPI docs.
+- Implemented: JWT bearer auth and customer/restaurant/rider/admin role checks; request validation; legal order state transitions; customer-scoped, request-hash idempotency; signed, conflict-detecting payment event replay protection; transactional outbox to Celery/Redis and tracking Pub/Sub; atomic Redis GEO/current-location/last-seen updates; stale rider exclusion after 60 seconds; bounded nearest-first dispatch with batch capacity reads; 30-second expiring offers; database-backed capacity reservations and active assignments with PostgreSQL locking/uniqueness; bounded dispatch retries and maintenance recovery; SSE tracking with ETA; authorized AI function tools with deterministic delay classification and grounded fallback; OpenAPI docs.
 - Deployment: Docker Compose provides PostgreSQL, Redis, API, and an independent dispatch worker. Alembic owns schema versioning.
 - Simulator: `scripts/simulator.py` runs real HTTP lifecycle and moving GPS traffic and writes a sanitized metrics report. See the commands below and [PERFORMANCE.md](PERFORMANCE.md).
 - Challenge hook: `POST /api/eval/actors` must be enabled with `ENABLE_EVAL_HOOKS=true` in the challenge deployment.
@@ -150,7 +152,7 @@ Defaults are 200 orders, 100 riders, two restaurants, 200 customers, a 60-second
 - `docker compose up --build` applies Alembic migrations before API startup; `/health` checks PostgreSQL and Redis, and `/docs` exposes OpenAPI.
 - Phase 3 benchmark harness: `python scripts/benchmark_locations.py --duration-seconds 15 --interval-seconds 5 --concurrency 100 --output work/phase3-location-benchmark-final.json`. One local run sent 300 pings across 100 riders with 299 HTTP 200 responses and 1 disconnected request (p50 498 ms, p95 773 ms), and 3,000 pings across 1,000 riders with all HTTP 200 responses (p50 3,638 ms, p95 6,569 ms). Location-table PostgreSQL insert/update statistics were unchanged at 16; Redis memory was 2,266,608 bytes after the run. The 1,000-rider burst durations reached 9.17 seconds, so this local single-container result does not demonstrate sustained production capacity at the five-second target.
 - Phase 4 stress run: 100 riders, 300 orders readied over 120 seconds, and 60 seconds to drain. All 300 orders were assigned and delivered; there were no capacity violations, duplicate assignments, late successful accepts, HTTP 5xx responses, or pending stream messages. The run did record 26 expired offers, long p95 assignment latency (about 33 seconds), and one rider-location request disconnected without an HTTP response. See [`work/phase4-dispatch-stress.json`](work/phase4-dispatch-stress.json) and the analysis in `IMPLEMENTATION_PLAN.md`; these local measurements do not establish production capacity.
-- Phase 5: `pytest tests/test_phase5_tracking.py -q` passed **10/10** against real HTTP, PostgreSQL, and Redis. The reproducible 20-second/5-second GPS runs delivered all expected events to 100 and 300 simultaneous SSE subscribers. At 100, location event p50/p95/p99 was 30/39/41 ms; API container memory was about 82 MiB; PostgreSQL connections remained 23 (1 active); Redis subscribers returned from 100 to 0 after disconnect. At 300, latency was 66/88/96 ms; memory was 98.5 MiB before and 101.2 MiB during; PostgreSQL connections stayed 23 (1 active); Redis subscribers returned from 300 to 0. Neither run had failed SSE connections, unexpected disconnects, failed pings, or event loss. These short local benchmarks are not production capacity claims. Full measurements are in [`phase5-tracking-100.json`](/Users/apple/Documents/Assignment/work/phase5-tracking-100.json) and [`phase5-tracking-300.json`](/Users/apple/Documents/Assignment/work/phase5-tracking-300.json).
+- Phase 5: `pytest tests/test_phase5_tracking.py -q` passed **10/10** against real HTTP, PostgreSQL, and Redis. The reproducible 20-second/5-second GPS runs delivered all expected events to 100 and 300 simultaneous SSE subscribers. At 100, location event p50/p95/p99 was 30/39/41 ms; API container memory was about 82 MiB; PostgreSQL connections remained 23 (1 active); Redis subscribers returned from 100 to 0 after disconnect. At 300, latency was 66/88/96 ms; memory was 98.5 MiB before and 101.2 MiB during; PostgreSQL connections stayed 23 (1 active); Redis subscribers returned from 300 to 0. Neither run had failed SSE connections, unexpected disconnects, failed pings, or event loss. These short local benchmarks are not production capacity claims. Full measurements are in [`phase5-tracking-100.json`](work/phase5-tracking-100.json) and [`phase5-tracking-300.json`](work/phase5-tracking-300.json).
 
 Open the optional same-origin browser demo at [`/tracking-demo`](http://localhost:8000/tracking-demo). It keeps the JWT in page memory and uses `fetch` streaming so it can send the Bearer header.
 
@@ -162,7 +164,7 @@ See [`WALKTHROUGH.md`](WALKTHROUGH.md) for the locking protocol, capacity invari
 
 AI assistance was used to draft the service structure, API implementation, docs, and simulator. The support path is deterministic by default; an optional configured provider receives only the question, authorized order ID, and selected backend tool results, never a JWT or customer contact details. Critical order statements remain grounded in PostgreSQL/Redis facts. The challenge submission owner should review and understand every file before publishing.
 
-## Phase 7 verification
+## Phase 7 verification (historical)
 
 The isolated full regression suite passed **53/53**. The final 300-order workload delivered **300/300** and the default scenario delivered **200/200**. See [PERFORMANCE.md](PERFORMANCE.md) for the workload methodology, measured results, limitations and Git history audit. The live Gemini checks are in [work/phase7-gemini.json](work/phase7-gemini.json). No deployment or push has been performed.
 
@@ -172,5 +174,24 @@ Deploy the `api` and `dispatch-worker` commands as separate long-running process
 
 ## Repository checklist
 
-Before submission, create/push this project to the public repository required by the challenge, verify the live URL from an incognito session, and replace the development JWT secret. No production credentials are committed here.
+## Phase 8 deployment and verification
+
+## Publication and evaluation status
+
+- GitHub repository: [Hrathik007/tomato-live](https://github.com/Hrathik007/tomato-live). The sanitized local revision has not been published to that repository.
+- Live API, Swagger and tracking demo URLs are pending deployment. No public deployment verification has been performed.
+- Local verification passed 54 integration tests and delivered 200/200 and 300/300 simulator orders. See [PERFORMANCE.md](PERFORMANCE.md) for the measurements.
+- Evaluators can obtain customer, restaurant and rider JWTs from `POST /api/eval/actors` in the dedicated evaluation environment. The request and response examples appear above. Admin tokens use the private bootstrap command. Password login is not part of the current API.
+- The dedicated evaluation environment must set `ENABLE_EVAL_HOOKS=true`. Keep that hook disabled on a general public production deployment.
+
+
+Phase 8 verification passed 54 regression tests and delivered 200/200 and 300/300 orders in clean local workloads. See [Railway deployment](RAILWAY_DEPLOYMENT.md), [evaluator audit](EVALUATOR_AUDIT.md), [performance results](PERFORMANCE.md), and [verification walkthrough](WALKTHROUGH.md). The public repository and Railway deployment require separate approval. No deployment or push has been performed.
+
+The default runtime uses Celery with Redis, a separate maintenance process, PostgreSQL row locks, and Redis-backed request limits. The legacy Streams backend remains available for historical regression coverage. Password registration and login are outside the implemented API. Evaluation JWTs come from the actor hook and the admin bootstrap command.
+
+Run a local workload with `PYTHONPATH=. .venv/bin/python scripts/simulator.py --concurrency 40 --output work/local-200.json`. Run the evaluator workload with `--orders 300 --riders 100 --customers 300 --duration-seconds 120 --drain-seconds 60`. Use `--base-url https://YOUR-API --http-only` to target an authorized remote evaluation environment. HTTP-only mode requires the same private webhook signing secret and cannot verify database invariants or queue state. Use isolated data and enable the actor hook only during controlled evaluation.
+
+Audit the reachable history and publishable working tree with `PYTHONPATH=. .venv/bin/python scripts/audit_secrets.py --worktree`. An optional `--private-env PATH` compares additional privately stored credentials without printing them. Keep private backups and production secrets outside the repository.
+
+Surge-aware radius expansion is optional and disabled by default. Route-aware batching remains deferred. Rider capacity can cover multiple active orders, but route sequencing and detour-aware ETA are not implemented.
 
