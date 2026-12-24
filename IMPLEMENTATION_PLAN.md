@@ -156,3 +156,11 @@ Dispatch uses Redis Streams rather than Celery. Railway deployment remains unver
 - Verified isolated worker recovery, duplicate dispatch tasks, concurrent acceptance, rate-limit reset, live Gemini tools and provider failure fallback. See [PERFORMANCE.md](PERFORMANCE.md) for runtime results and [RAILWAY_DEPLOYMENT.md](RAILWAY_DEPLOYMENT.md) for deployment limits.
 - Final isolated regression: 54 passed, 0 failed. Clean workloads delivered 200/200 and 300/300 orders with zero recorded invariant violations or HTTP failures. The final logging-enabled image passed the same 54 tests. A live logging smoke test verified request, order and dispatch job IDs.
 - No push or deployment was performed. The private backup and production secrets remain outside the repository.
+
+## Azure deployment verification — December 24, 2026
+
+The Korea Central student VM runs the API, dispatch worker, maintenance, PostgreSQL and Redis with restart policies and persistent volumes. The spending limit is on. A subscription budget has actual-cost alerts at USD 50, 65, 75 and 80. Public HTTPS smoke verification passed 25 checks, and native Gemini tool calls and provider fallback were verified. The East Asia VM and its test resources were removed after regional Gemini verification. Deployment instructions and cost assumptions are in [AZURE_DEPLOYMENT.md](AZURE_DEPLOYMENT.md).
+
+Public HTTPS verification also passed the native Gemini ETA, location and delay tool checks, admin authorization and rate-limit reset. The 200- and 300-order workloads delivered all orders in the isolated successful runs. Connection retries and the overlapping-run dispatch spike remain documented in [PERFORMANCE.md](PERFORMANCE.md).
+
+The final isolated local regression run passed 56 tests with zero failures, including the two new simulator connection-retry tests. All five deployed containers use the `unless-stopped` restart policy, and the database volumes remain persistent.

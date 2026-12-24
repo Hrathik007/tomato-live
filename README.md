@@ -176,22 +176,15 @@ Deploy the `api` and `dispatch-worker` commands as separate long-running process
 
 ## Phase 8 deployment and verification
 
-## Publication and evaluation status
+## Azure evaluator deployment
 
-- GitHub repository: [Hrathik007/tomato-live](https://github.com/Hrathik007/tomato-live). The sanitized local revision has not been published to that repository.
-- Live API, Swagger and tracking demo URLs are pending deployment. No public deployment verification has been performed.
-- Local verification passed 54 integration tests and delivered 200/200 and 300/300 simulator orders. See [PERFORMANCE.md](PERFORMANCE.md) for the measurements.
-- Evaluators can obtain customer, restaurant and rider JWTs from `POST /api/eval/actors` in the dedicated evaluation environment. The request and response examples appear above. Admin tokens use the private bootstrap command. Password login is not part of the current API.
-- The dedicated evaluation environment must set `ENABLE_EVAL_HOOKS=true`. Keep that hook disabled on a general public production deployment.
+- API base URL `https://tomato-live-kr.tailf48153.ts.net` · [Health](https://tomato-live-kr.tailf48153.ts.net/live) · [Swagger](https://tomato-live-kr.tailf48153.ts.net/docs) · [Tracking demo](https://tomato-live-kr.tailf48153.ts.net/tracking-demo)
+- [Azure deployment and cost controls](AZURE_DEPLOYMENT.md)
+- [GitHub sanitized review branch](https://github.com/Hrathik007/tomato-live/tree/phase8-sanitized-review). The original default branch retains its separate history. Replacing that history requires explicit approval.
+- The isolated evaluator can obtain customer, restaurant and rider JWTs from `POST /api/eval/actors`. Request examples appear above. Admins use the private bootstrap command. Password login is outside the assessment API.
+- The public HTTPS smoke check passed 25/25 checks, including live SSE location and ETA updates. See [HTTP results](work/azure-kr-http.json) and [Gemini results](work/azure-kr-gemini.json).
+- The evaluator hook is enabled for this assessment deployment. It can issue role tokens to anyone who calls it. Disable it after evaluation and keep the deployment's data disposable.
 
+Run `python scripts/verify_deployment.py --base-url https://tomato-live-kr.tailf48153.ts.net` with the matching webhook secret configured privately. Run remote workloads with `--http-only` and the same base URL. HTTP-only mode cannot inspect database invariants. The private database checks and measured workload results are recorded in [PERFORMANCE.md](PERFORMANCE.md).
 
-Phase 8 verification passed 54 regression tests and delivered 200/200 and 300/300 orders in clean local workloads. See [Railway deployment](RAILWAY_DEPLOYMENT.md), [evaluator audit](EVALUATOR_AUDIT.md), [performance results](PERFORMANCE.md), and [verification walkthrough](WALKTHROUGH.md). The public repository and Railway deployment require separate approval. No deployment or push has been performed.
-
-The default runtime uses Celery with Redis, a separate maintenance process, PostgreSQL row locks, and Redis-backed request limits. The legacy Streams backend remains available for historical regression coverage. Password registration and login are outside the implemented API. Evaluation JWTs come from the actor hook and the admin bootstrap command.
-
-Run a local workload with `PYTHONPATH=. .venv/bin/python scripts/simulator.py --concurrency 40 --output work/local-200.json`. Run the evaluator workload with `--orders 300 --riders 100 --customers 300 --duration-seconds 120 --drain-seconds 60`. Use `--base-url https://YOUR-API --http-only` to target an authorized remote evaluation environment. HTTP-only mode requires the same private webhook signing secret and cannot verify database invariants or queue state. Use isolated data and enable the actor hook only during controlled evaluation.
-
-Audit the reachable history and publishable working tree with `PYTHONPATH=. .venv/bin/python scripts/audit_secrets.py --worktree`. An optional `--private-env PATH` compares additional privately stored credentials without printing them. Keep private backups and production secrets outside the repository.
-
-Surge-aware radius expansion is optional and disabled by default. Route-aware batching remains deferred. Rider capacity can cover multiple active orders, but route sequencing and detour-aware ETA are not implemented.
-
+The earlier local verification is documented in [PERFORMANCE.md](PERFORMANCE.md), [EVALUATOR_AUDIT.md](EVALUATOR_AUDIT.md), and [WALKTHROUGH.md](WALKTHROUGH.md). The Railway guide remains available for reference. Keep all credentials outside Git.

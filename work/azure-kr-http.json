@@ -1,0 +1,40 @@
+{
+  "checks": {
+    "/live": true,
+    "/ready": true,
+    "/docs": true,
+    "/tracking-demo": true,
+    "rider_capacity": true,
+    "missing_auth": true,
+    "role_restricted": true,
+    "create_order": true,
+    "idempotency": true,
+    "idempotency_conflict": true,
+    "invalid_webhook_rejected": true,
+    "signed_webhook": true,
+    "webhook_duplicate": true,
+    "restaurant_ACCEPTED": true,
+    "restaurant_READY": true,
+    "celery_offer": true,
+    "sse_snapshot": true,
+    "offer_accept": true,
+    "accept_replay": true,
+    "rider_location": true,
+    "rider_PICKED_UP": true,
+    "rider_DELIVERED": true,
+    "sse_location": true,
+    "sse_eta": true,
+    "delivered": true
+  },
+  "passed": 25,
+  "failed": 0,
+  "sse_event_types": [
+    "eta_update",
+    "offer",
+    "order_status",
+    "rider_assigned",
+    "rider_location",
+    "snapshot"
+  ],
+  "sse_errors": []
+}

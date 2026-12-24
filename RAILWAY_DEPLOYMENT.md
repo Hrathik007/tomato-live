@@ -59,3 +59,7 @@ The actor hook issues JWTs for arbitrary requested actors. Exposing it publicly 
 5. Monitor database connection usage across API replicas and Celery child processes, Redis memory and persistence, queue backlog, failed tasks and request IDs. Use private network endpoints for services.
 
 Railway pre-deploy commands, start commands, and health checks are described in the [Railway deployment documentation](https://docs.railway.com/deployments/pre-deploy-command), [start command documentation](https://docs.railway.com/deployments/start-command), and [health check documentation](https://docs.railway.com/deployments/healthchecks). The guide has been prepared locally. Railway provisioning, proxy behavior, billing limits and actual cloud deployment remain unverified.
+
+## Current deployment
+
+The active evaluator deployment uses Azure for Students and Tailscale Funnel. See [AZURE_DEPLOYMENT.md](AZURE_DEPLOYMENT.md) for the verified configuration and cost controls. The Railway instructions above remain a reference.

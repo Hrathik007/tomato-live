@@ -1,0 +1,21 @@
+services:
+  api:
+    command: ["api"]
+    ports: !override
+      - "127.0.0.1:8000:8000"
+    environment:
+      DB_POOL_SIZE: 4
+      DB_MAX_OVERFLOW: 2
+  dispatch-worker:
+    environment:
+      DB_POOL_SIZE: 4
+      DB_MAX_OVERFLOW: 2
+      CELERY_CONCURRENCY: 1
+  maintenance:
+    environment:
+      DB_POOL_SIZE: 2
+      DB_MAX_OVERFLOW: 1
+  postgres:
+    restart: unless-stopped
+  redis:
+    restart: unless-stopped

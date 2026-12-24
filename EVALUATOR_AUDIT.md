@@ -23,3 +23,9 @@ Source: the original assessment text supplied with this project, section 3 and s
 - Structured request correlation logs include request ID, order ID where available, route, status and duration. Dispatch logs include the job ID. Logs omit request bodies and credentials.
 - Redis-backed rate limiting is implemented. Optional surge-aware dispatch expands the radius based on actual demand and available slots. Multi-order route batching and route-aware ETA remain deferred.
 - The evaluator webhook value is configured privately. Historical publication refs were rewritten to remove credentials while preserving the commit sequence. See [PERFORMANCE.md](PERFORMANCE.md) and [RAILWAY_DEPLOYMENT.md](RAILWAY_DEPLOYMENT.md) for verification and deployment limits.
+
+## Azure public verification
+
+The public HTTPS smoke test passed 25 checks with zero failures. It exercised evaluator actors, role restrictions, order idempotency, signed payments, restaurant transitions, Celery dispatch, rider acceptance, delivery and SSE location/ETA events. The exact response contract remains unchanged. See [HTTP results](work/azure-kr-http.json). The evaluator hook is deliberately enabled for this assessment and should be disabled afterward.
+
+The public rate-limit check sent 130 empty actor requests and observed 117 HTTP 200 responses and 13 HTTP 429 responses, after three earlier requests in that window. The endpoint returned HTTP 200 after the window reset. A privately bootstrapped admin received HTTP 200 from the admin classification endpoint, and a customer received HTTP 403. The 200- and 300-order HTTPS workloads completed with zero final HTTP failures after bounded connection retries. See [performance results](PERFORMANCE.md).

@@ -203,3 +203,7 @@ The main walkthrough points are the actor/order reauthorization in `app/ai/tools
 6. Show the live Gemini and fallback reports in `work/phase8-gemini.json` and `work/phase8-fallback.json`. The reports omit credentials.
 7. Review the optional surge formula in [ARCHITECTURE.md](ARCHITECTURE.md). Route batching remains deferred because a route sequence and detour-aware ETA must be validated alongside the existing capacity locks.
 8. Review [RAILWAY_DEPLOYMENT.md](RAILWAY_DEPLOYMENT.md), then run the secret audit against all publication refs and the working tree. Cloud deployment and GitHub publication require approval.
+
+## Azure evaluator walkthrough
+
+Open the [Swagger page](https://tomato-live-kr.tailf48153.ts.net/docs) or [tracking demo](https://tomato-live-kr.tailf48153.ts.net/tracking-demo). Create isolated test actors with `POST /api/eval/actors`, then use their bearer tokens for the order, restaurant and rider flow. The public HTTPS smoke test verified authorization, idempotency, signed payment replay, dispatch, acceptance, pickup, delivery and SSE location/ETA events. Run the verification script with the matching webhook signing value supplied privately. See [AZURE_DEPLOYMENT.md](AZURE_DEPLOYMENT.md) for commands.

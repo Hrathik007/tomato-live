@@ -48,6 +48,8 @@ class Runner:
         self.statuses = Counter()
         self.exceptions = 0
         self.exception_details = []
+        self.connect_retries = 0
+        self.connect_error_causes = Counter()
         self.samples = []
         self.location_samples = []
         self.orders = []
@@ -64,7 +66,26 @@ class Runner:
         started = time.perf_counter()
         try:
             async with self.sem:
-                response = await self.client.request(method, path, **kwargs)
+                for attempt in range(3):
+                    try:
+                        response = await self.client.request(method, path, **kwargs)
+                        break
+                    except httpx.ConnectError as exc:
+                        # A connection failure occurs before the HTTP request is sent.
+                        # Preserve TLS verification and surface certificate failures.
+                        cause = exc
+                        chain = []
+                        messages = []
+                        while cause is not None:
+                            chain.append(type(cause).__name__)
+                            messages.append(str(cause).lower())
+                            cause = cause.__cause__
+                        self.connect_error_causes["/".join(chain)] += 1
+                        certificate_error = any("certificate" in m for m in messages)
+                        if attempt == 2 or certificate_error:
+                            raise
+                        self.connect_retries += 1
+                        await asyncio.sleep((0.15 * 2 ** attempt) + random.uniform(0, 0.1))
             self.samples.append((time.perf_counter() - started) * 1000)
             if method == "POST" and path.endswith("/location"):
                 self.location_samples.append((time.perf_counter() - started) * 1000)
@@ -323,6 +344,8 @@ async def main(defaults=None):
         "capacity_violation_samples_during_run": None if args.http_only else runner.capacity_violation_samples,
         "max_capacity_violation_riders_during_run": None if args.http_only else runner.max_capacity_violation_riders,
         "http_status_counts": dict(runner.statuses), "http_exceptions": runner.exceptions,
+        "connection_retries": runner.connect_retries,
+        "connection_error_causes": dict(runner.connect_error_causes),
         "api_failures": runner.exceptions + sum(value for code, value in runner.statuses.items() if code >= 400),
         "http_exception_details": runner.exception_details,
         "http_failures_5xx": sum(value for code, value in runner.statuses.items() if code >= 500),

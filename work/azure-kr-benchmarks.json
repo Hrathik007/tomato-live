@@ -1,0 +1,198 @@
+{
+  "initial_300": {
+    "configured_orders": 300,
+    "orders_created": 297,
+    "orders_assigned": 292,
+    "generation_window_seconds": 120,
+    "actual_generation_seconds": 121.39,
+    "rider_count": 100,
+    "location_successes": 3447,
+    "http_status_counts": {
+      "200": 8973,
+      "201": 297
+    },
+    "http_exceptions": 197,
+    "api_failures": 197,
+    "http_failures_5xx": 0,
+    "http_request_latency_ms": {
+      "p50": 881.26,
+      "p95": 2281.842,
+      "p99": 3182.96
+    },
+    "location_ingestion_latency_ms": {
+      "p50": 1121.905,
+      "p95": 2456.008,
+      "p99": 3006.573
+    },
+    "ready_to_assignment_http_observation_ms": {
+      "p50": 4570.365,
+      "p95": 7291.295,
+      "p99": 8760.678
+    },
+    "exception_types": {
+      "ConnectError": 197
+    }
+  },
+  "overlapping_200": {
+    "configured_orders": 200,
+    "orders_created": 200,
+    "orders_assigned": 200,
+    "generation_window_seconds": 60,
+    "actual_generation_seconds": 61.67,
+    "rider_count": 100,
+    "location_successes": 2400,
+    "http_status_counts": {
+      "200": 6103,
+      "201": 200
+    },
+    "http_exceptions": 0,
+    "api_failures": 0,
+    "http_failures_5xx": 0,
+    "connection_retries": 100,
+    "connection_error_causes": {
+      "ConnectError/ConnectError": 100
+    },
+    "http_request_latency_ms": {
+      "p50": 910.638,
+      "p95": 2309.849,
+      "p99": 3375.045
+    },
+    "location_ingestion_latency_ms": {
+      "p50": 978.844,
+      "p95": 2359.413,
+      "p99": 3067.947
+    },
+    "ready_to_assignment_http_observation_ms": {
+      "p50": 5721.433,
+      "p95": 39159.383,
+      "p99": 42591.053
+    },
+    "exception_types": {}
+  },
+  "public_300": {
+    "configured_orders": 300,
+    "orders_created": 300,
+    "orders_assigned": 300,
+    "generation_window_seconds": 120,
+    "actual_generation_seconds": 121.82,
+    "rider_count": 100,
+    "location_successes": 3600,
+    "http_status_counts": {
+      "200": 9203,
+      "201": 300
+    },
+    "http_exceptions": 0,
+    "api_failures": 0,
+    "http_failures_5xx": 0,
+    "connection_retries": 147,
+    "connection_error_causes": {
+      "ConnectError/ConnectError": 147
+    },
+    "http_request_latency_ms": {
+      "p50": 925.702,
+      "p95": 2065.852,
+      "p99": 2535.35
+    },
+    "location_ingestion_latency_ms": {
+      "p50": 1156.86,
+      "p95": 2287.527,
+      "p99": 2715.387
+    },
+    "ready_to_assignment_http_observation_ms": {
+      "p50": 4904.372,
+      "p95": 8035.891,
+      "p99": 10188.563
+    },
+    "exception_types": {}
+  },
+  "isolated_200": {
+    "configured_orders": 200,
+    "orders_created": 200,
+    "orders_assigned": 200,
+    "generation_window_seconds": 60,
+    "actual_generation_seconds": 63.01,
+    "rider_count": 100,
+    "location_successes": 2400,
+    "http_status_counts": {
+      "200": 6103,
+      "201": 200
+    },
+    "http_exceptions": 0,
+    "api_failures": 0,
+    "http_failures_5xx": 0,
+    "connection_retries": 112,
+    "connection_error_causes": {
+      "ConnectError/ConnectError": 112
+    },
+    "http_request_latency_ms": {
+      "p50": 1025.687,
+      "p95": 2385.71,
+      "p99": 3687.933
+    },
+    "location_ingestion_latency_ms": {
+      "p50": 1230.928,
+      "p95": 2796.793,
+      "p99": 4205.192
+    },
+    "ready_to_assignment_http_observation_ms": {
+      "p50": 5055.211,
+      "p95": 10062.075,
+      "p99": 12421.277
+    },
+    "exception_types": {}
+  },
+  "database_checks": {
+    "public_300": {
+      "delivered": 300,
+      "expired_offers": 0,
+      "ready_to_assignment_p95_ms": 7318.8,
+      "ready_to_assignment_p99_ms": 8533.6
+    },
+    "isolated_200": {
+      "delivered": 200,
+      "expired_offers": 0,
+      "ready_to_assignment_p95_ms": 9657.9,
+      "ready_to_assignment_p99_ms": 10734.7
+    },
+    "overlapping_200": {
+      "delivered": 200,
+      "expired_offers": 40,
+      "ready_to_assignment_p95_ms": 38742.9,
+      "ready_to_assignment_p99_ms": 41364.5,
+      "expired_offers_to_previous_cohort_riders": 36
+    },
+    "global_invariants": {
+      "duplicate_assignments": 0,
+      "expired_accepts": 0,
+      "capacity_violations": 0,
+      "unauthorized_assignments": 0
+    }
+  },
+  "resources": {
+    "sample_interval_seconds": 5,
+    "samples": 264,
+    "minimum_available_ram_mib": 2782,
+    "maximum_disk_used_gib": 3.6,
+    "peak_sampled_cpu_percent": 60.2,
+    "mean_sampled_cpu_percent": 22.8,
+    "azure_cpu_credits_remaining_range": [
+      60.6,
+      65.0
+    ],
+    "azure_one_minute_cpu_percent_range": [
+      1.49,
+      40.29
+    ]
+  },
+  "public_rate_limit": {
+    "burst_200": 117,
+    "burst_429": 13,
+    "after_window": 200
+  },
+  "notes": [
+    "Public HTTPS used public Google DNS A records while the local resolver retained a negative cache; TLS verification remained enabled.",
+    "Initial public 300 run had 197 ConnectError failures. Bounded pre-request connection retries were added and counted.",
+    "The overlapping 200 run used riders from the previous run while their locations were still fresh. The isolated run used a separate geographic center.",
+    "HTTP-only simulator observations and PostgreSQL event-time latencies use different measurement methods."
+  ]
+}

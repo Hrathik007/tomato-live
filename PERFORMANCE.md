@@ -74,3 +74,18 @@ The 300-order run ended with zero queued and unacknowledged Celery tasks. The 20
 Compared with the historical Phase 4 assignment p95 of 32,677 ms and p99 of 37,409 ms, the Phase 8 300-order run recorded 5,091 ms and 5,483 ms. The workloads and harnesses differ. The Phase 7 matched final run recorded 4,182 ms and 5,320 ms, with GPS p95 1,250 ms. Phase 8 recorded higher assignment p95 and GPS p95 in this local run. The measurements do not isolate the impact of Celery, logging, rate limiting or host load. No GPS connection exceptions occurred in the clean runs.
 
 The full isolated regression run passed 54 tests with zero failures. It includes the historical Streams-specific tests and the new real PostgreSQL/Redis surge test. The separate Celery recovery and concurrency check covers the default broker path. The final logging-enabled image also passed the full 54-test regression run in 166.38 seconds. A live order and dispatch smoke test verified structured request, order and job IDs.
+
+## Azure Korea Central public verification — December 24, 2026
+
+The VM used Standard_B2ls_v2, 2 vCPUs and 4 GiB RAM. Public traffic traversed Tailscale Funnel. Results and measurement details are in [the sanitized benchmark report](work/azure-kr-benchmarks.json). The client temporarily used publicly resolved DNS A records while its system resolver retained a negative cache, with normal TLS certificate verification enabled.
+
+| Workload | Delivered | Database READY-to-assigned p95 / p99 | GPS HTTP p95 | Final HTTP failures | Connection retries |
+| --- | --- | --- | --- | --- | --- |
+| 300 orders, 100 riders, 120 s | 300/300 | 7.32 s / 8.53 s | 2.29 s | 0 | 147 |
+| 200 orders, 100 riders, 60 s, isolated area | 200/200 | 9.66 s / 10.73 s | 2.80 s | 0 | 112 |
+
+The first public 300-order attempt had 197 connection errors, created 297 orders and observed 292 assignments. The simulator now retries connection failures before a request is sent, with bounded backoff and a retry count. Certificate failures are never bypassed or retried. The successful run still had transient connection failures, so public network reliability remains a limitation.
+
+A preceding 200-order run in the same geographic area as the 300-order run delivered 200/200, with a database assignment p95 of 38.74 s and p99 of 41.36 s. It had 40 expired offers. Of those, 36 targeted riders assigned in the preceding cohort, whose last locations remained fresh. A geographically isolated repeat had zero expired offers. Separate centers or a wait beyond the location freshness window prevent this test interference.
+
+Private PostgreSQL checks found zero duplicate assignments, capacity violations, unauthorized assignments and successful expired-offer accepts. Five-second VM samples recorded a minimum 2782 MiB available RAM, maximum 3.60 GiB disk used and peak sampled CPU of 60.2%. Azure's one-minute CPU averages ranged from 1.49% to 40.29%, and CPU credits remaining ranged from 60.6 to 65.0 during the observed period. These short tests do not establish long-term capacity.

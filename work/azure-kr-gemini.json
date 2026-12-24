@@ -1,0 +1,52 @@
+{
+  "model": "gemini-3.5-flash-lite",
+  "verification": "Korea Central public HTTPS",
+  "results": [
+    {
+      "question": "When will my order arrive?",
+      "http_status": 200,
+      "latency_ms": 1180.8,
+      "expected_tool": "get_order_eta",
+      "model_tools_called": [
+        "get_order_eta"
+      ],
+      "response_source": "llm_tool_call",
+      "fallback_reason": null,
+      "grounded": true,
+      "answer": "The current delivery estimate is about 7 minute(s)."
+    },
+    {
+      "question": "Where is my rider right now?",
+      "http_status": 200,
+      "latency_ms": 4249.9,
+      "expected_tool": "get_rider_location",
+      "model_tools_called": [
+        "get_rider_location"
+      ],
+      "response_source": "llm_tool_call",
+      "fallback_reason": null,
+      "grounded": true,
+      "answer": "Your rider is online near 35.68220, 139.76810. The location was last seen at 2026-12-24T18:11:27.679000+00:00."
+    },
+    {
+      "question": "Why is my order late?",
+      "http_status": 200,
+      "latency_ms": 1135.8,
+      "expected_tool": "classify_delay_reason",
+      "model_tools_called": [
+        "classify_delay_reason"
+      ],
+      "response_source": "llm_tool_call",
+      "fallback_reason": null,
+      "grounded": true,
+      "answer": "The order is ready and the assigned rider is within the pickup threshold."
+    }
+  ],
+  "fallback_check": {
+    "http_status": 200,
+    "source": "deterministic_fallback",
+    "grounded": true,
+    "reason": "provider_unavailable_or_malformed",
+    "access": "private isolated API instance"
+  }
+}
