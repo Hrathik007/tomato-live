@@ -1,201 +1,148 @@
 # Tomato Live
 
-Order dispatch and live delivery tracking API for a single-city food delivery service. The API and dispatch worker are separate processes from the same image. PostgreSQL owns durable order/assignment state; Redis handles rider GEO lookup, the Celery broker, rate limiting, and live fan-out. A separate maintenance process relays the transactional outbox and handles expiry.
+## 1. Project Overview
 
-## Run locally
+Tomato Live is a FastAPI backend for restaurant orders, rider dispatch and live delivery tracking. It coordinates payment confirmation, restaurant preparation, rider offers and customer updates. PostgreSQL stores durable state, while Redis supports location lookup, task delivery and live events.
 
-Requirements: Python 3.12 and Docker Desktop with Compose. On Apple Silicon, Docker Desktop runs the Compose services in its Linux/arm64 VM.
+## 2. Live Deployment
 
-```sh
+- [API base](https://tomato-live-kr.tailf48153.ts.net/) · [Swagger UI](https://tomato-live-kr.tailf48153.ts.net/docs)
+- [Tracking demo](https://tomato-live-kr.tailf48153.ts.net/tracking-demo) · [Readiness](https://tomato-live-kr.tailf48153.ts.net/ready)
+
+The evaluation stack runs on an Azure VM with Tailscale Funnel for public HTTPS. Availability depends on VM health, student credits and service uptime.
+
+## 3. Technology Stack
+
+FastAPI, Python 3.12, Pydantic, SQLAlchemy, Alembic, PostgreSQL, Redis, Celery, Docker Compose and an OpenAI-compatible Gemini provider.
+
+## 4. Key Features
+
+| Status | Features |
+| --- | --- |
+| Implemented | JWT role and ownership checks, idempotent orders, signed payment webhooks, transactional dispatch, 30-second offers, Redis GEO, SSE tracking, ETA and grounded AI support |
+| Implemented | Rate limiting, maintenance and recovery, health checks, evaluator actors and workload simulator |
+| Optional | Surge-radius expansion when enabled |
+| Unimplemented | Password registration/login and multi-order route batching |
+
+## 5. System Architecture
+
+~~~mermaid
+flowchart LR
+    C[Customer / restaurant / rider] --> API[FastAPI]
+    API --> PG[(PostgreSQL)]
+    API --> R[(Redis)]
+    M[Maintenance] --> PG
+    M --> R
+    R --> W[Celery dispatch worker]
+    W --> PG
+    W --> R
+    API --> AI[Gemini or grounded fallback]
+~~~
+
+READY and its outbox event commit together. Maintenance relays committed events to Celery. Redis provides candidate locations and messaging, while PostgreSQL locks and constraints protect assignment state. See [ARCHITECTURE.md](ARCHITECTURE.md) for the data model and sequences.
+
+## 6. Local Setup
+
+Prerequisites are Docker with Compose and, for host-side tests, Python 3.12.
+
+~~~sh
 cp -n .env.example .env
-# Edit .env privately before starting. Set POSTGRES_PASSWORD and the matching
-# password in DATABASE_URL, JWT_SECRET, and the evaluator WEBHOOK_SECRET.
+# Edit .env privately before starting.
 docker compose up --build --wait
-```
+~~~
 
-The API is at `http://localhost:8000`; interactive OpenAPI is at [`/docs`](http://localhost:8000/docs). The example enables the evaluator actor hook for local evaluation. Set `WEBHOOK_SECRET` to the exact assessment value for evaluation, and set a private `JWT_SECRET` before exposing a deployment. Local Compose runs migrations before API startup. Railway uses a controlled pre-deploy migration step. To stop: `docker compose down`; persisted local data stays in named volumes. Use `docker compose down -v` only when you intend to erase local data.
+Open [local Swagger](http://localhost:8000/docs). Compose runs migrations before the API starts. Stop with `docker compose down` to retain named volumes.
 
-For local Python development, create `.venv` with Python 3.12, activate it, then run `python -m pip install -e '.[dev]'`. The Compose API and worker override database/Redis hostnames to `postgres` and `redis`; host-run Python needs reachable database and Redis URLs. The default Compose stack keeps those services private. The integration runner publishes temporary local ports for its own tests.
+For Python tooling
 
-Run all real HTTP, PostgreSQL, Redis and concurrency tests in a disposable Compose project:
+~~~sh
+python3.12 -m venv .venv
+.venv/bin/python -m pip install -e '.[dev]'
+~~~
 
-```sh
+## 7. Environment Variables
+
+See [.env.example](.env.example) for the complete variable list. Keep the actual .env private.
+
+| Variables | Purpose |
+| --- | --- |
+| POSTGRES_PASSWORD, DATABASE_URL | Database access. Compose sets the container database URL from the password. |
+| REDIS_URL | Redis connection for locations, messaging and rate limits |
+| JWT_SECRET, JWT_EXPIRE_MINUTES | JWT signing and lifetime |
+| WEBHOOK_SECRET, WEBHOOK_TIMESTAMP_TOLERANCE_SECONDS | Payment signature verification and timestamp tolerance |
+| ENABLE_EVAL_HOOKS | Enables evaluator actor creation. Disabled by default in application settings. |
+| AI_ENABLED, AI_PROVIDER, AI_API_KEY, AI_BASE_URL, AI_MODEL | Optional provider configuration |
+| DISPATCH_BACKEND, SURGE_DISPATCH_ENABLED | Dispatch backend and optional surge expansion |
+
+Set private database and JWT credentials and the assessment's required webhook signing value before use. Configure the matching database URL for host-run Python. Enable evaluator hooks only for isolated evaluation. Never commit keys or tokens.
+
+## 8. API Endpoints
+
+| Method | Endpoint | Purpose | Authorization |
+| --- | --- | --- | --- |
+| GET | /live, /ready, /health | Process and dependency health | None |
+| GET | /docs, /tracking-demo | Swagger and tracking page | None |
+| POST | /api/eval/actors | Create evaluator identities | None when enabled |
+| POST | /api/orders | Create or replay an order | Customer JWT and Idempotency-Key |
+| GET | /api/orders/{order_id} | Read order | Authorized actor JWT |
+| POST | /api/payments/webhook | Confirm payment | X-Signature |
+| POST | /api/orders/{order_id}/status | Transition order | Authorized role and ownership |
+| POST | /api/riders/{rider_id}/location | Update GPS | Matching rider JWT |
+| GET | /api/riders/{rider_id}/offers | List pending offers | Matching rider JWT |
+| POST | /api/riders/{rider_id}/offers/{offer_id}/accept | Accept an offer | Matching rider JWT |
+| GET | /api/orders/{order_id}/track | Stream tracking events | Authorized actor JWT |
+| POST | /api/support/ask | Ask grounded support questions | Authorized actor JWT |
+| GET | /api/admin/delays/classify | Summarize active delay signals | Admin JWT |
+
+## 9. Authentication and Evaluator Test Actors
+
+The evaluator hook accepts the following JSON at `POST /api/eval/actors` with no bearer token when enabled.
+
+~~~json
+{"riders":1,"restaurants":1,"customers":1,"near":{"lat":12.9716,"lng":77.5946},"rider_capacity":2}
+~~~
+
+The response has `riders`, `restaurants` and `customers` arrays. Rider entries contain `id`, `token` and `capacity`. Restaurant and customer entries contain `id` and `token`. Counts range from 0 to 500 per role, and capacity from 1 to 20. Coordinates use latitude and longitude bounds.
+
+Use the corresponding token as `Authorization: Bearer <token>`. The server verifies the JWT and loads the actor's role from PostgreSQL. Admins are provisioned privately with `python -m app.bootstrap_admin`; the hook does not create admins. There is no password login endpoint.
+
+## 10. Order Lifecycle and Rider Dispatch
+
+Create an order with `restaurant_id`, `total`, `currency` and `delivery` containing `lat` and `lng`. The customer supplies an `Idempotency-Key`. Repeating the same request returns the original response; changing the payload with the same key returns 409.
+
+The payment webhook verifies HMAC-SHA256 over the timestamp, a period and the exact request bytes. The `X-Signature` format is `t=<timestamp>,v1=<digest>`. The server checks timestamp tolerance, amount, event identity and order state. Identical event replays are acknowledged.
+
+The restaurant moves the paid order through ACCEPTED and READY. READY writes the outbox event in the same transaction. Celery selects a nearby fresh rider using Redis GEO. PostgreSQL locks the order and selected rider and rechecks capacity, including pending offers. Acceptance locks the order, offer and rider, then checks the database clock and capacity. Offers expire after 30 seconds. The assigned rider marks PICKED_UP and DELIVERED, releasing capacity on delivery.
+
+## 11. Live Tracking and ETA
+
+Subscribe to the tracking endpoint with `Accept: text/event-stream` and a bearer token. The stream sends a snapshot followed by status, location and ETA updates. Reconnection receives a fresh snapshot. ETA uses geographic distance, a road factor, average speed and pickup handling time before pickup. It does not use live traffic.
+
+## 12. AI Customer Support
+
+Send `order_id` and `question` to `POST /api/support/ask`. Gemini can select authorized tools for status, location, ETA, timeline and delay classification. The backend validates scope and renders answers from retrieved facts. The response identifies `llm_tool_call` or `deterministic_fallback`. Provider failures and quota limits can trigger fallback.
+
+## 13. Testing and Performance Results
+
+Run the isolated integration suite with real PostgreSQL and Redis
+
+~~~sh
 PYTHONPATH=. .venv/bin/python scripts/run_integration.py
-```
+~~~
 
-The runner uses a unique project name and free local ports. It removes only its own test containers and volumes afterward. The suite deliberately interrupts Redis and workers, so do not run it against a shared stack.
+The final isolated regression run recorded 56 passing tests. The December 24 Azure workloads delivered 200/200 and 300/300 orders with 100 riders. Database READY-to-assigned p95 was 9.66 s and 7.32 s respectively. The public runs required connection retries. See [performance results](docs/reports/PERFORMANCE.md) for methodology, failed attempts and invariant checks.
 
-### Test actors and login tokens
+## 14. Known Limitations and Trade-offs
 
-The challenge actor hook returns a JWT for each generated actor and is controlled by `ENABLE_EVAL_HOOKS` (set to `true` for evaluation; disabled by default in application configuration). Example:
+The deployment uses one VM. Redis Pub/Sub does not replay missed events. ETA does not sequence multiple deliveries. Public evaluator hooks can mint role tokens and must remain isolated to evaluation. The webhook test value is unsuitable for real payments. Free provider quotas and cloud credits affect availability. The measured workloads do not establish sustained daily capacity.
 
-```sh
-curl -X POST http://localhost:8000/api/eval/actors \
-  -H 'Content-Type: application/json' \
-  -d '{"riders":2,"restaurants":1,"customers":1,"near":{"lat":12.9716,"lng":77.5946},"rider_capacity":2}'
-```
+## 15. AI Usage Disclosure
 
-Use the returned `token` as `Authorization: Bearer <token>`. There is no shared demo password. The eval hook is intended for an isolated challenge deployment; disable it for a public production launch. The exact evaluator routes are documented under `/docs`.
+Codex assisted with implementation, debugging, tests, documentation and deployment verification. [AI_USAGE.md](AI_USAGE.md) records the assistance, measured results and limitations.
 
-To provision the first admin after applying migrations, run `python -m app.bootstrap_admin` inside the API container and store the printed JWT securely. The challenge actor hook intentionally does not mint admin identities.
+## 16. Additional Technical Documentation
 
-### Payment webhook example
-
-The signature is HMAC-SHA256 over `<unix-seconds>.<raw-body>`, using `WEBHOOK_SECRET`. This local example signs the exact bytes sent:
-
-```sh
-set -a; . ./.env; set +a
-body='{"id":"pay_evt_1","type":"payment.succeeded","data":{"order_id":"ORDER_ID","amount":499}}'
-t=$(date +%s)
-sig=$(printf '%s.%s' "$t" "$body" | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET" | awk '{print $NF}')
-curl -X POST http://localhost:8000/api/payments/webhook \
-  -H "X-Signature: t=$t,v1=$sig" -H 'Content-Type: application/json' --data-binary "$body"
-```
-
-The service rejects bad signatures, timestamps outside the configured tolerance (five minutes by default), mismatched amounts, and invalid state. A payment event ID and payload fingerprint are stored once; an identical duplicate is acknowledged, while a changed payload using that ID returns `409`. Payment success sets the payment flag but leaves the order `PLACED`; the restaurant must accept it through the status endpoint.
-
-## API flow
-
-1. A customer creates an order using `POST /api/orders` with `Idempotency-Key`. The order starts `PLACED` with pending payment.
-2. A valid payment webhook marks payment successful but leaves the order `PLACED`. The restaurant explicitly changes it to `ACCEPTED` and then `READY` with `POST /api/orders/{id}/status`.
-3. The READY transition and `dispatch.ready` outbox row commit together. Maintenance relays outbox rows to Celery on Redis, then dispatch workers select the nearest online rider with capacity and create a 30-second offer. The rider can inspect offers and accept one. On timeout, dispatch excludes that rider and offers the order to the next candidate.
-4. Riders send `POST /api/riders/{id}/location` pings (typically every five seconds). The API atomically updates current location and freshness in Redis without writing PostgreSQL per ping. Customers subscribe with `GET /api/orders/{id}/track` using `Accept: text/event-stream` and a Bearer JWT. Events include an order snapshot, current rider coordinates and a straight-line ETA estimate.
-5. The assigned rider advances the order through `PICKED_UP` and `DELIVERED`.
-
-## Live tracking and ETA
-
-Customers authenticate with their Bearer JWT and can subscribe only to orders they own. `GET /api/orders/{id}/track` is an SSE endpoint. It keeps the original `event: snapshot` first frame and `event: update` live frame; live JSON retains legacy `type` values and adds canonical `event_type` values such as `order_status`, `rider_assigned`, `rider_location`, `rider_offline`, `rider_online`, `eta_update`, and `heartbeat`.
-
-```sh
-curl -N http://localhost:8000/api/orders/ORDER_ID/track \
-  -H 'Accept: text/event-stream' \
-  -H 'Authorization: Bearer CUSTOMER_JWT'
-```
-
-The snapshot contains the order, restaurant and delivery coordinates, assigned rider ID, current fresh rider location or `null`, online/freshness fields, `eta_seconds`/`eta_minutes`, and a server timestamp. Coordinates use `lat`/`lng`. Live updates carry `order_id`, `status`, `rider_id`, location freshness, and ETA fields. Stale coordinates are never sent as a live point. A delivered order reports ETA 0; a cancelled order reports unavailable ETA.
-
-ETA uses Haversine legs adjusted by `ETA_ROAD_DISTANCE_FACTOR` (1.25) and divided by `ETA_AVERAGE_SPEED_KMH` (20 km/h). Before pickup it estimates rider-to-restaurant + pickup handling (`ETA_PICKUP_HANDLING_SECONDS`, 300 seconds) + restaurant-to-customer; after pickup it estimates rider-to-customer. Estimates are rounded up and respect `ETA_MINIMUM_SECONDS` (60). Restaurant coordinates are nullable and evaluator actors are initialized at the supplied `near` point. If route coordinates or a fresh rider location are missing, ETA is `null`. This is not traffic-aware routing, and multi-order delivery sequencing is not modeled.
-
-The API subscribes to Redis Pub/Sub before reading the snapshot, then sends the snapshot before buffered live events; clients should treat the snapshot as authoritative and compare the included status/location timestamps if a buffered event is older. Browser `EventSource` reconnects to the same URL and receives a new snapshot. Redis Pub/Sub does not replay missed events or implement `Last-Event-ID`. Each stream uses an async Redis connection, a bounded event queue (`SSE_EVENT_QUEUE_SIZE`, 64), and no PostgreSQL connection for the stream lifetime. A slow consumer receives `resync` and the connection closes; a Redis outage before startup returns 503, while an outage during a stream emits `tracking_unavailable` and closes. Reconnection fetches current state again.
-
-Each API instance subscribes to the same order-specific Redis channel, so a location ping handled by one instance reaches subscribers connected to another. The maintenance process detects stale rider locations after 60 seconds and publishes one offline event per active order; a fresh ping emits online recovery, location, and ETA updates. Coordinates are sent only on channels belonging to that rider's active order assignments.
-
-All error responses use `{"error":{"code":"...","message":"...","details":...}}`. `/health` checks PostgreSQL and Redis. Customer support uses backend tools to fetch current order facts and an optional OpenAI-compatible model to select relevant tools. The admin delay endpoint remains `/api/admin/delays/classify`.
-
-## Grounded AI customer support
-
-`POST /api/support/ask` keeps the request shape `{ "order_id": "UUID", "question": "..." }` and the existing `answer`, `order_id`, `status`, `eta_minutes`, and `grounded` response fields. The additive `facts`, `delay_classification`, `response_source`, `fallback_reason`, `tools_called`, and `model_tools_called` fields show evidence and whether the model or deterministic fallback handled the request.
-
-```sh
-curl -X POST http://localhost:8000/api/support/ask \
-  -H 'Content-Type: application/json' \
-  -H 'Authorization: Bearer CUSTOMER_JWT' \
-  -d '{"order_id":"ORDER_UUID","question":"Where is my order and when will it arrive?"}'
-```
-
-The five allowlisted native function tools are `get_order_status`, `get_rider_location`, `get_order_eta`, `get_order_timeline`, and `classify_delay_reason`. Each receives only the order ID, which is constrained to the authorized ID in its JSON schema; each tool rechecks the actor and order relationship before opening its own short database session. Location and ETA tools read Redis and the existing ETA service. No arbitrary SQL or model-selected customer ID is accepted.
-
-The model receives the question, the authorized order ID, and tool results needed to answer it. It never receives a JWT, customer contact information, or delivery address. OpenAI providers must return a JSON intent and exact claims matching tool output; Gemini's compatible path completes after its native tool selection and one authorized tool execution to avoid an expensive second model turn. In both cases, the API renders status, location, ETA, and delay facts from backend results instead of returning free-form model prose. This keeps critical values deterministic. If AI is disabled, the key is missing, a provider fails, a tool call is invalid or irrelevant, the loop limit is reached, or claims fail validation, the same authorized tools produce a deterministic answer with `response_source: "deterministic_fallback"` and a safe `fallback_reason`.
-
-AI is disabled by default. For a live provider request, add these values to the ignored project `.env` file (never commit the key), then rebuild/restart the API:
-
-```dotenv
-AI_ENABLED=true
-AI_PROVIDER=openai_compatible
-AI_API_KEY=your-provider-api-key
-AI_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai
-AI_MODEL=gemini-3.5-flash-lite
-AI_TIMEOUT_SECONDS=30
-AI_MAX_TOOL_ROUNDS=4
-```
-
-For Gemini, keep `AI_PROVIDER=openai_compatible`, set `AI_BASE_URL` and `AI_MODEL` to the values shown, and put the key from Google AI Studio in `AI_API_KEY`. Google documents `tools` and `tool_choice` on its OpenAI-compatible endpoint. `gemini-3.5-flash-lite` is the selected model because it is available to the configured key, supports function calling, and is optimized for lower latency. The adapter omits `temperature` for Gemini; it uses `reasoning_effort=minimal` only with `gemini-helium`. Never paste the key into chat or commit `.env`. See [Gemini OpenAI compatibility, including function calling](https://ai.google.dev/gemini-api/docs/openai) and [Gemini 3.5 Flash-Lite model capabilities](https://ai.google.dev/gemini-api/docs/models/gemini-3.5-flash-lite).
-
-Delay reasons are deterministic and require evidence plus elapsed thresholds: payment pending, restaurant acceptance/preparation, no rider available, expired offer, rider offline, pickup delay, delivery delay, on track, or unknown. The classifier includes the reason code, explanation, evidence, timestamps, and classification time. An unassigned READY order is not labeled as having no riders unless dispatch attempts and elapsed time support it. Traffic and weather are never inferred.
-
-The seven-scenario live-data demo creates local challenge orders and writes a sanitized report without bearer tokens:
-
-```sh
-PYTHONPATH=. .venv/bin/python scripts/demo_support.py
-```
-
-The offline scenario waits for the configured stale-location timeout plus the worker cleanup interval. The script requires `ENABLE_EVAL_HOOKS=true`. Do not run it against production data.
-
-## Simulator and evaluation workload
-
-Run only against an isolated local evaluation stack with `ENABLE_EVAL_HOOKS=true` and the matching `WEBHOOK_SECRET` configured in `.env`:
-
-```sh
-PYTHONPATH=. .venv/bin/python scripts/simulator.py --output work/simulator-report.json
-PYTHONPATH=. .venv/bin/python scripts/simulator.py --orders 300 --riders 100 \
-  --restaurants 2 --customers 300 --duration-seconds 120 --drain-seconds 60 \
-  --concurrency 40 --output work/phase7-stress.json
-```
-
-Defaults are 200 orders, 100 riders, two restaurants, 200 customers, a 60-second generation window and a 60-second drain. Set `--capacity`, `--poll-seconds`, and `--concurrency` to adjust the run. The simulator creates orders, signs payment events, accepts and readies orders, moves riders every five seconds, accepts offers, and marks pickup and delivery. It reports database-verified assignment invariants and HTTP/GPS measurements. The report requires Docker Compose access to the same stack for database checks. It creates persistent evaluation data; do not point it at production. Use a fresh stack or `--center-lat` and `--center-lng` in a different area for repeated runs, so riders from an earlier run cannot receive the new offers.
-
-`/live` checks the API process; `/ready` and the existing `/health` check PostgreSQL and Redis. For live Gemini checks, configure the private key locally and run `PYTHONPATH=. .venv/bin/python scripts/verify_gemini.py`. See [EVALUATOR_AUDIT.md](EVALUATOR_AUDIT.md) for contract coverage and gaps.
-
-## Feature status
-
-- Implemented: JWT bearer auth and customer/restaurant/rider/admin role checks; request validation; legal order state transitions; customer-scoped, request-hash idempotency; signed, conflict-detecting payment event replay protection; transactional outbox to Celery/Redis and tracking Pub/Sub; atomic Redis GEO/current-location/last-seen updates; stale rider exclusion after 60 seconds; bounded nearest-first dispatch with batch capacity reads; 30-second expiring offers; database-backed capacity reservations and active assignments with PostgreSQL locking/uniqueness; bounded dispatch retries and maintenance recovery; SSE tracking with ETA; authorized AI function tools with deterministic delay classification and grounded fallback; OpenAPI docs.
-- Deployment: Docker Compose provides PostgreSQL, Redis, API, an independent dispatch worker and maintenance. Alembic owns schema versioning.
-- Simulator: `scripts/simulator.py` runs real HTTP lifecycle and moving GPS traffic and writes a sanitized metrics report. See the commands below and [PERFORMANCE.md](PERFORMANCE.md).
-- Challenge hook: `POST /api/eval/actors` must be enabled with `ENABLE_EVAL_HOOKS=true` in the challenge deployment.
-
-### Verification log
-
-- Phase 1–5 regression suites: **36 passed, 0 failed** against the running HTTP, PostgreSQL, Redis and worker stack. Phase 6 support integration suite: **14 passed, 0 failed** in the Compose network.
-- Phase 6 demo: `scripts/demo_support.py --output work/phase6-support-demo.json` completed all seven real HTTP scenarios (unpaid, accepted, ready/unassigned, assigned, picked up, offline, delivered).
-- Gemini live check: `gemini-3.5-flash-lite` was available and made a native `get_order_status` tool call. Authenticated `POST /api/support/ask` returned HTTP 200 with `response_source=llm_tool_call`, grounded order facts and the answer “Your order has been placed.”; measured endpoint latency was 5,446.3 ms. Provider failure returned grounded `deterministic_fallback` in 171.4 ms. Sanitized evidence is in [`gemini-live-verification.json`](work/gemini-live-verification.json) and [`gemini-fallback-verification.json`](work/gemini-fallback-verification.json). The key remains only in ignored local `.env`.
-- Final runtime checks: `/health` **200**, `/docs` **200**, Redis **PONG**, Alembic `0004_phase5 (head)`, and `git diff --check` passed. Phase 7, deployment and publication were not performed.
-- `docker compose up --build` applies Alembic migrations before API startup; `/health` checks PostgreSQL and Redis, and `/docs` exposes OpenAPI.
-- Phase 3 benchmark harness: `python scripts/benchmark_locations.py --duration-seconds 15 --interval-seconds 5 --concurrency 100 --output work/phase3-location-benchmark-final.json`. One local run sent 300 pings across 100 riders with 299 HTTP 200 responses and 1 disconnected request (p50 498 ms, p95 773 ms), and 3,000 pings across 1,000 riders with all HTTP 200 responses (p50 3,638 ms, p95 6,569 ms). Location-table PostgreSQL insert/update statistics were unchanged at 16; Redis memory was 2,266,608 bytes after the run. The 1,000-rider burst durations reached 9.17 seconds, so this local single-container result does not demonstrate sustained production capacity at the five-second target.
-- Phase 4 stress run: 100 riders, 300 orders readied over 120 seconds, and 60 seconds to drain. All 300 orders were assigned and delivered; there were no capacity violations, duplicate assignments, late successful accepts, HTTP 5xx responses, or pending stream messages. The run did record 26 expired offers, long p95 assignment latency (about 33 seconds), and one rider-location request disconnected without an HTTP response. See [`work/phase4-dispatch-stress.json`](work/phase4-dispatch-stress.json) and the analysis in `IMPLEMENTATION_PLAN.md`; these local measurements do not establish production capacity.
-- Phase 5: `pytest tests/test_phase5_tracking.py -q` passed **10/10** against real HTTP, PostgreSQL, and Redis. The reproducible 20-second/5-second GPS runs delivered all expected events to 100 and 300 simultaneous SSE subscribers. At 100, location event p50/p95/p99 was 30/39/41 ms; API container memory was about 82 MiB; PostgreSQL connections remained 23 (1 active); Redis subscribers returned from 100 to 0 after disconnect. At 300, latency was 66/88/96 ms; memory was 98.5 MiB before and 101.2 MiB during; PostgreSQL connections stayed 23 (1 active); Redis subscribers returned from 300 to 0. Neither run had failed SSE connections, unexpected disconnects, failed pings, or event loss. These short local benchmarks are not production capacity claims. Full measurements are in [`phase5-tracking-100.json`](work/phase5-tracking-100.json) and [`phase5-tracking-300.json`](work/phase5-tracking-300.json).
-
-Open the optional same-origin browser demo at [`/tracking-demo`](http://localhost:8000/tracking-demo). It keeps the JWT in page memory and uses `fetch` streaming so it can send the Bearer header.
-
-### Dispatch walkthrough
-
-See [`WALKTHROUGH.md`](WALKTHROUGH.md) for the locking protocol, capacity invariant, retry and recovery behavior, race scenarios, and a review script for presenting the implementation.
-
-## AI usage log
-
-AI assistance was used to draft the service structure, API implementation, docs, and simulator. The support path is deterministic by default; an optional configured provider receives only the question, authorized order ID, and selected backend tool results, never a JWT or customer contact details. Critical order statements remain grounded in PostgreSQL/Redis facts. The challenge submission owner should review and understand every file before publishing.
-
-## Phase 7 verification (historical)
-
-The isolated full regression suite passed **53/53**. The final 300-order workload delivered **300/300** and the default scenario delivered **200/200**. See [PERFORMANCE.md](PERFORMANCE.md) for the workload methodology, measured results, limitations and Git history audit. The live Gemini checks are in [work/phase7-gemini.json](work/phase7-gemini.json). No deployment or push has been performed.
-
-## Deployment notes
-
-Deploy the `api` and `dispatch-worker` commands as separate long-running processes using the same image, with managed PostgreSQL and Redis. Set environment variables from `.env.example`; keep `JWT_SECRET` private and set `WEBHOOK_SECRET` to the exact value supplied in the assessment instructions for challenge verification. Run migrations once as a release step. Use HTTPS at the ingress, configure proxy buffering off for SSE, and scale API replicas independently. Keep the dispatch worker consumer group shared. Redis GEO and per-rider Redis metadata contain current GPS state; GPS pings do not write to PostgreSQL.
-
-## Repository checklist
-
-## Phase 8 deployment and verification
-
-## Azure evaluator deployment
-
-Opening the API base URL redirects to Swagger at `/docs`. The health endpoints remain available at `/live` and `/ready`.
-
-- API base URL `https://tomato-live-kr.tailf48153.ts.net` · [Health](https://tomato-live-kr.tailf48153.ts.net/live) · [Swagger](https://tomato-live-kr.tailf48153.ts.net/docs) · [Tracking demo](https://tomato-live-kr.tailf48153.ts.net/tracking-demo)
-- [Azure deployment and cost controls](AZURE_DEPLOYMENT.md)
-- [GitHub sanitized review branch](https://github.com/Hrathik007/tomato-live/tree/phase8-sanitized-review). This is the repository default branch. The old main branch was deleted after backup verification. Historical objects can still be accessible by SHA.
-- The isolated evaluator can obtain customer, restaurant and rider JWTs from `POST /api/eval/actors`. Request examples appear above. Admins use the private bootstrap command. Password login is outside the assessment API.
-- The public HTTPS smoke check passed 25/25 checks, including live SSE location and ETA updates. See [HTTP results](work/azure-kr-http.json) and [Gemini results](work/azure-kr-gemini.json).
-- The evaluator hook is enabled for this assessment deployment. It can issue role tokens to anyone who calls it. Disable it after evaluation and keep the deployment's data disposable.
-
-Run `python scripts/verify_deployment.py --base-url https://tomato-live-kr.tailf48153.ts.net` with the matching webhook secret configured privately. Run remote workloads with `--http-only` and the same base URL. HTTP-only mode cannot inspect database invariants. The private database checks and measured workload results are recorded in [PERFORMANCE.md](PERFORMANCE.md).
-
-The earlier local verification is documented in [PERFORMANCE.md](PERFORMANCE.md), [EVALUATOR_AUDIT.md](EVALUATOR_AUDIT.md), and [WALKTHROUGH.md](WALKTHROUGH.md). The Railway guide remains available for reference. Keep all credentials outside Git.
-
-## Interview and final audit
-
-- [20 minute interview walkthrough](AI_WALKTHROUGH.md)
-- [Technical interview questions](INTERVIEW_QA.md)
-- [Assessment checklist](ASSESSMENT_CHECKLIST.md)
-- [Security audit and proposed cleanup](FINAL_SECURITY_AUDIT.md)
-
-- [Final deployment rehearsal](FINAL_DEPLOYMENT_REHEARSAL.md)
+- [Dispatch walkthrough](docs/walkthrough/DISPATCH_WALKTHROUGH.md)
+- [Evaluator compatibility audit](docs/audits/EVALUATOR_AUDIT.md)
+- [Azure deployment and verification](docs/deployment/AZURE_DEPLOYMENT.md)
+- [Security audit](docs/audits/FINAL_SECURITY_AUDIT.md)

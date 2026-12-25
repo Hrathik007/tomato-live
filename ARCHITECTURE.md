@@ -128,8 +128,8 @@ Dispatch reads nearby rider capacity in batches, locks only the nearest eligible
 
 The API bounds concurrent DB-backed requests before they enter the sync thread pool. Support has a separate limit because provider calls can take seconds. SSE connections release their DB session before streaming. `/live` reports process liveness; `/ready` and `/health` check PostgreSQL and Redis. The API connection pool is bounded and Redis connections have timeouts. Redis uses AOF and a named volume in local Compose; PostgreSQL has its own named volume. Run migrations once before starting replicas in deployment.
 
-The initial migration contains a frozen schema so a new database can advance through every revision. See [PERFORMANCE.md](PERFORMANCE.md) for measurement methodology and [EVALUATOR_AUDIT.md](EVALUATOR_AUDIT.md) for contract differences.
+The initial migration contains a frozen schema so a new database can advance through every revision. See [docs/reports/PERFORMANCE.md](docs/reports/PERFORMANCE.md) for measurement methodology and [docs/audits/EVALUATOR_AUDIT.md](docs/audits/EVALUATOR_AUDIT.md) for contract differences.
 
 ## Azure evaluator deployment
 
-One Korea Central VM hosts the five Compose services. Tailscale Funnel proxies HTTPS to the loopback-bound API. PostgreSQL and Redis stay on the Compose network with persistent volumes. A controlled migration precedes application startup. The Celery worker and maintenance process remain separate. The deployment uses a single burstable VM and has a single failure domain. See [Azure deployment](AZURE_DEPLOYMENT.md).
+One Korea Central VM hosts the five Compose services. Tailscale Funnel proxies HTTPS to the loopback-bound API. PostgreSQL and Redis stay on the Compose network with persistent volumes. A controlled migration precedes application startup. The Celery worker and maintenance process remain separate. The deployment uses a single burstable VM and has a single failure domain. See [Azure deployment](docs/deployment/AZURE_DEPLOYMENT.md).

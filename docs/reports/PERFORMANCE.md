@@ -8,9 +8,9 @@ The matched runs use 300 orders generated over 120 seconds, 100 riders with capa
 
 ## Prior measurements and investigation
 
-The Phase 4 report recorded READY-to-assignment p95 **32,677 ms**, p99 **37,409 ms**, 26 expired offers, and one `RemoteProtocolError` on a location request. It completed 300/300 orders with zero recorded duplicate assignments, capacity violations, unauthorized assignments or successful expired accepts. See `work/phase4-dispatch-stress.json`.
+The Phase 4 report recorded READY-to-assignment p95 **32,677 ms**, p99 **37,409 ms**, 26 expired offers, and one `RemoteProtocolError` on a location request. It completed 300/300 orders with zero recorded duplicate assignments, capacity violations, unauthorized assignments or successful expired accepts. See `docs/reports/data/phase4-dispatch-stress.json`.
 
-A repeat of the old stress harness during Phase 7 produced only 13/300 created orders, 1,104 `ReadTimeout` exceptions and repeated SQLAlchemy pool timeouts in API logs. See `work/phase7-legacy-harness.json`. This run used a different polling/concurrency pattern, so it is a failure investigation, not a matched performance comparison. The old worker locked all nearby rider rows while selecting one. The old API could admit more simultaneous DB work than its pool could serve. Both contributed to contention risk; the observed pool timeouts establish the immediate failure, not a definitive cause for the earlier isolated socket disconnect.
+A repeat of the old stress harness during Phase 7 produced only 13/300 created orders, 1,104 `ReadTimeout` exceptions and repeated SQLAlchemy pool timeouts in API logs. See `docs/reports/data/phase7-legacy-harness.json`. This run used a different polling/concurrency pattern, so it is a failure investigation, not a matched performance comparison. The old worker locked all nearby rider rows while selecting one. The old API could admit more simultaneous DB work than its pool could serve. Both contributed to contention risk; the observed pool timeouts establish the immediate failure, not a definitive cause for the earlier isolated socket disconnect.
 
 Changes: lock only the selected eligible rider and recheck capacity under that lock; bound DB-backed HTTP requests and database connections; keep support requests on a separate limit; set Redis connection timeouts and increase server keep-alive while the simulator retires idle connections before the server does. The simulator schedules GPS against a fixed cadence and waits at the end of the run. The mandatory offer lifetime remains exactly 30 seconds. Expiration is still checked against the database clock after locks are acquired.
 
@@ -30,13 +30,13 @@ The approved application and final Phase 7 application each completed 300/300 or
 | HTTP exceptions / 5xx | 0 / 0 | 0 / 0 |
 | Duplicate / capacity / unauthorized / expired accepts | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
 
-The final run reduced the observed assignment p99 by about 84%, while p95 was essentially unchanged and GPS latency increased. GPS latency includes client semaphore wait and the 100-rider burst. The API limit can add queueing during bursts while bounding DB work; the measurements do not isolate its contribution. No `RemoteProtocolError` occurred in either matched run. This does not prove the earlier disconnect cannot recur. Raw reports: `work/phase7-matched-before.json` and `work/phase7-stress.json`. An additional optimized run before the idempotency migration is in `work/phase7-matched-after.json` (assignment p95 4,696 ms, p99 5,936 ms; GPS p95 1,290 ms), illustrating run-to-run variation.
+The final run reduced the observed assignment p99 by about 84%, while p95 was essentially unchanged and GPS latency increased. GPS latency includes client semaphore wait and the 100-rider burst. The API limit can add queueing during bursts while bounding DB work; the measurements do not isolate its contribution. No `RemoteProtocolError` occurred in either matched run. This does not prove the earlier disconnect cannot recur. Raw reports: `docs/reports/data/phase7-matched-before.json` and `docs/reports/data/phase7-stress.json`. An additional optimized run before the idempotency migration is in `docs/reports/data/phase7-matched-after.json` (assignment p95 4,696 ms, p99 5,936 ms; GPS p95 1,290 ms), illustrating run-to-run variation.
 
-The default 200-order, 100-rider scenario also completed 200/200 deliveries with zero recorded invariant violations or HTTP failures. It used a separate London coordinate cell to avoid interference from the previous run. Assignment p95 was 5,920 ms and p99 6,994 ms; GPS p95 was 2,058 ms at 20.0 successful pings/s. See `work/phase7-default.json`.
+The default 200-order, 100-rider scenario also completed 200/200 deliveries with zero recorded invariant violations or HTTP failures. It used a separate London coordinate cell to avoid interference from the previous run. Assignment p95 was 5,920 ms and p99 6,994 ms; GPS p95 was 2,058 ms at 20.0 successful pings/s. See `docs/reports/data/phase7-default.json`.
 
 ## Live Gemini
 
-The local `gemini-3.5-flash-lite` endpoint selected `get_order_eta`, `get_rider_location` and `classify_delay_reason` for the respective questions. All three returned HTTP 200, `llm_tool_call`, and grounded answers. Measured endpoint latencies were 1,492.4 ms, 5,792.6 ms and 2,308.2 ms. The delay example reported the order within the pickup threshold; it did not invent a delay. Sanitized evidence is in `work/phase7-gemini.json`.
+The local `gemini-3.5-flash-lite` endpoint selected `get_order_eta`, `get_rider_location` and `classify_delay_reason` for the respective questions. All three returned HTTP 200, `llm_tool_call`, and grounded answers. Measured endpoint latencies were 1,492.4 ms, 5,792.6 ms and 2,308.2 ms. The delay example reported the order within the pickup threshold; it did not invent a delay. Sanitized evidence is in `docs/reports/data/phase7-gemini.json`.
 
 ## Phase 8 security and deployment
 
@@ -44,13 +44,13 @@ The original evaluator signing value was present in historical Git blobs. It mat
 
 The audit scans reachable blobs, commit and tag contents, historical environment filenames, and optionally the publishable working tree. It compares locally configured and privately supplied credentials without printing their values. Pattern checks cannot identify every possible unknown secret. No push or deployment has been performed.
 
-The default runtime uses Celery and a separate maintenance process. Local Compose persists PostgreSQL and Redis AOF in named volumes. Railway uses a pre-deploy migration command and private service references. Cloud provisioning, proxy behavior, failover and production capacity remain unverified. See [RAILWAY_DEPLOYMENT.md](RAILWAY_DEPLOYMENT.md).
+The default runtime uses Celery and a separate maintenance process. Local Compose persists PostgreSQL and Redis AOF in named volumes. The historical Railway design used a pre-deploy migration command and private service references. The active Azure deployment and its measured limits are described below. See docs/archive/RAILWAY_DEPLOYMENT.md (historical detail archived privately).
 
 ## Phase 8 verification
 
 The isolated two-worker Celery check passed a worker stop/restart recovery, ten duplicate dispatch tasks, ten concurrent idempotent accepts, and delivery. Twelve simultaneous evaluation requests yielded three successes and nine HTTP 429 responses with a successful window reset. The test uses a deliberately low limit of three per two seconds.
 
-Live Gemini selected the expected ETA, rider location and delay tools with grounded `llm_tool_call` responses. Measured endpoint latencies were 4,439.6 ms, 5,650.5 ms and 4,040.0 ms. See [work/phase8-gemini.json](work/phase8-gemini.json). The unreachable-provider check returned a grounded deterministic fallback in 265.3 ms. See [work/phase8-fallback.json](work/phase8-fallback.json).
+Live Gemini selected the expected ETA, rider location and delay tools with grounded `llm_tool_call` responses. Measured endpoint latencies were 4,439.6 ms, 5,650.5 ms and 4,040.0 ms. See [work/phase8-gemini.json](data/phase8-gemini.json). The unreachable-provider check returned a grounded deterministic fallback in 265.3 ms. See [work/phase8-fallback.json](data/phase8-fallback.json).
 
 Fresh PostgreSQL databases were migrated through the current Alembic head during isolated Compose startup. `alembic check` reported no new upgrade operations. The local `/live`, `/ready`, `/docs` and `/openapi.json` endpoints returned 200 with request IDs.
 
@@ -69,7 +69,7 @@ The clean runs used the final Celery image with two dispatch workers, one API an
 | Duplicate / capacity / unauthorized / expired accepts | 0 / 0 / 0 / 0 | 0 / 0 / 0 / 0 |
 | Expired offers | 0 | 0 |
 
-The 300-order run ended with zero queued and unacknowledged Celery tasks. The 200-order report uses the older stream-queue diagnostic, which does not measure Celery backlog. Raw clean reports are [200 orders](work/phase8-clean-200.json) and [300 orders](work/phase8-clean-300.json).
+The 300-order run ended with zero queued and unacknowledged Celery tasks. The 200-order report uses the older stream-queue diagnostic, which does not measure Celery backlog. Raw clean reports are [200 orders](data/phase8-clean-200.json) and [300 orders](data/phase8-clean-300.json).
 
 Compared with the historical Phase 4 assignment p95 of 32,677 ms and p99 of 37,409 ms, the Phase 8 300-order run recorded 5,091 ms and 5,483 ms. The workloads and harnesses differ. The Phase 7 matched final run recorded 4,182 ms and 5,320 ms, with GPS p95 1,250 ms. Phase 8 recorded higher assignment p95 and GPS p95 in this local run. The measurements do not isolate the impact of Celery, logging, rate limiting or host load. No GPS connection exceptions occurred in the clean runs.
 
@@ -77,7 +77,7 @@ The full isolated regression run passed 54 tests with zero failures. It includes
 
 ## Azure Korea Central public verification — December 24, 2026
 
-The VM used Standard_B2ls_v2, 2 vCPUs and 4 GiB RAM. Public traffic traversed Tailscale Funnel. Results and measurement details are in [the sanitized benchmark report](work/azure-kr-benchmarks.json). The client temporarily used publicly resolved DNS A records while its system resolver retained a negative cache, with normal TLS certificate verification enabled.
+The VM used Standard_B2ls_v2, 2 vCPUs and 4 GiB RAM. Public traffic traversed Tailscale Funnel. Results and measurement details are in [the sanitized benchmark report](data/azure-kr-benchmarks.json). The client temporarily used publicly resolved DNS A records while its system resolver retained a negative cache, with normal TLS certificate verification enabled.
 
 | Workload | Delivered | Database READY-to-assigned p95 / p99 | GPS HTTP p95 | Final HTTP failures | Connection retries |
 | --- | --- | --- | --- | --- | --- |

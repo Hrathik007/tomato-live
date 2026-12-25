@@ -28,7 +28,7 @@ All five containers were healthy with `unless-stopped` restart policies. Postgre
 
 ## Azure credit verification
 
-The subscription API reported Enabled and spending limit On. The $80 budget has notifications at $50, $65, $75 and $80. Azure budget periods reset annually and alerts do not stop the VM. The signed-in sponsorship balance page reported no active sponsorship, and the usage query returned no numeric costs. The remaining credit balance is unverified. Check the balance in the correct subscription account before relying on the planning estimate in [AZURE_DEPLOYMENT.md](AZURE_DEPLOYMENT.md). No paid service was enabled.
+The subscription API reported Enabled and spending limit On. The $80 budget has notifications at $50, $65, $75 and $80. Azure budget periods reset annually and alerts do not stop the VM. The signed-in sponsorship balance page reported no active sponsorship, and the usage query returned no numeric costs. The remaining credit balance is unverified. Check the balance in the correct subscription account before relying on the planning estimate in [docs/deployment/AZURE_DEPLOYMENT.md](../deployment/AZURE_DEPLOYMENT.md). No paid service was enabled.
 
 ## Public exposure and availability
 
