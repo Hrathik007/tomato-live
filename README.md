@@ -78,7 +78,7 @@ ETA uses Haversine legs adjusted by `ETA_ROAD_DISTANCE_FACTOR` (1.25) and divide
 
 The API subscribes to Redis Pub/Sub before reading the snapshot, then sends the snapshot before buffered live events; clients should treat the snapshot as authoritative and compare the included status/location timestamps if a buffered event is older. Browser `EventSource` reconnects to the same URL and receives a new snapshot. Redis Pub/Sub does not replay missed events or implement `Last-Event-ID`. Each stream uses an async Redis connection, a bounded event queue (`SSE_EVENT_QUEUE_SIZE`, 64), and no PostgreSQL connection for the stream lifetime. A slow consumer receives `resync` and the connection closes; a Redis outage before startup returns 503, while an outage during a stream emits `tracking_unavailable` and closes. Reconnection fetches current state again.
 
-Each API instance subscribes to the same order-specific Redis channel, so a location ping handled by one instance reaches subscribers connected to another. The dispatch worker detects stale rider locations after 60 seconds and publishes one offline event per active order; a fresh ping emits online recovery, location, and ETA updates. Coordinates are sent only on channels belonging to that rider's active order assignments.
+Each API instance subscribes to the same order-specific Redis channel, so a location ping handled by one instance reaches subscribers connected to another. The maintenance process detects stale rider locations after 60 seconds and publishes one offline event per active order; a fresh ping emits online recovery, location, and ETA updates. Coordinates are sent only on channels belonging to that rider's active order assignments.
 
 All error responses use `{"error":{"code":"...","message":"...","details":...}}`. `/health` checks PostgreSQL and Redis. Customer support uses backend tools to fetch current order facts and an optional OpenAI-compatible model to select relevant tools. The admin delay endpoint remains `/api/admin/delays/classify`.
 
@@ -139,7 +139,7 @@ Defaults are 200 orders, 100 riders, two restaurants, 200 customers, a 60-second
 ## Feature status
 
 - Implemented: JWT bearer auth and customer/restaurant/rider/admin role checks; request validation; legal order state transitions; customer-scoped, request-hash idempotency; signed, conflict-detecting payment event replay protection; transactional outbox to Celery/Redis and tracking Pub/Sub; atomic Redis GEO/current-location/last-seen updates; stale rider exclusion after 60 seconds; bounded nearest-first dispatch with batch capacity reads; 30-second expiring offers; database-backed capacity reservations and active assignments with PostgreSQL locking/uniqueness; bounded dispatch retries and maintenance recovery; SSE tracking with ETA; authorized AI function tools with deterministic delay classification and grounded fallback; OpenAPI docs.
-- Deployment: Docker Compose provides PostgreSQL, Redis, API, and an independent dispatch worker. Alembic owns schema versioning.
+- Deployment: Docker Compose provides PostgreSQL, Redis, API, an independent dispatch worker and maintenance. Alembic owns schema versioning.
 - Simulator: `scripts/simulator.py` runs real HTTP lifecycle and moving GPS traffic and writes a sanitized metrics report. See the commands below and [PERFORMANCE.md](PERFORMANCE.md).
 - Challenge hook: `POST /api/eval/actors` must be enabled with `ENABLE_EVAL_HOOKS=true` in the challenge deployment.
 
@@ -180,7 +180,7 @@ Deploy the `api` and `dispatch-worker` commands as separate long-running process
 
 - API base URL `https://tomato-live-kr.tailf48153.ts.net` · [Health](https://tomato-live-kr.tailf48153.ts.net/live) · [Swagger](https://tomato-live-kr.tailf48153.ts.net/docs) · [Tracking demo](https://tomato-live-kr.tailf48153.ts.net/tracking-demo)
 - [Azure deployment and cost controls](AZURE_DEPLOYMENT.md)
-- [GitHub sanitized review branch](https://github.com/Hrathik007/tomato-live/tree/phase8-sanitized-review). The original default branch retains its separate history. Replacing that history requires explicit approval.
+- [GitHub sanitized review branch](https://github.com/Hrathik007/tomato-live/tree/phase8-sanitized-review). This is the repository default branch. The older main branch remains available pending an approved security cleanup.
 - The isolated evaluator can obtain customer, restaurant and rider JWTs from `POST /api/eval/actors`. Request examples appear above. Admins use the private bootstrap command. Password login is outside the assessment API.
 - The public HTTPS smoke check passed 25/25 checks, including live SSE location and ETA updates. See [HTTP results](work/azure-kr-http.json) and [Gemini results](work/azure-kr-gemini.json).
 - The evaluator hook is enabled for this assessment deployment. It can issue role tokens to anyone who calls it. Disable it after evaluation and keep the deployment's data disposable.
@@ -188,3 +188,10 @@ Deploy the `api` and `dispatch-worker` commands as separate long-running process
 Run `python scripts/verify_deployment.py --base-url https://tomato-live-kr.tailf48153.ts.net` with the matching webhook secret configured privately. Run remote workloads with `--http-only` and the same base URL. HTTP-only mode cannot inspect database invariants. The private database checks and measured workload results are recorded in [PERFORMANCE.md](PERFORMANCE.md).
 
 The earlier local verification is documented in [PERFORMANCE.md](PERFORMANCE.md), [EVALUATOR_AUDIT.md](EVALUATOR_AUDIT.md), and [WALKTHROUGH.md](WALKTHROUGH.md). The Railway guide remains available for reference. Keep all credentials outside Git.
+
+## Interview and final audit
+
+- [20 minute interview walkthrough](AI_WALKTHROUGH.md)
+- [Technical interview questions](INTERVIEW_QA.md)
+- [Assessment checklist](ASSESSMENT_CHECKLIST.md)
+- [Security audit and proposed cleanup](FINAL_SECURITY_AUDIT.md)

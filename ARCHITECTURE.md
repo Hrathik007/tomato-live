@@ -6,8 +6,9 @@ flowchart LR
   API --> DB[(PostgreSQL)]
   API --> GEO[(Redis GEO)]
   API --> Outbox[(Transactional outbox)]
-  Worker[Dispatch worker] --> Outbox
-  Worker --> Q[Redis Celery broker]
+  Maintenance[Maintenance] --> Outbox
+  Maintenance --> Q
+  Worker[Dispatch worker] --> Q[Redis Celery broker]
   API --> Pub[Redis Pub/Sub tracking]
   Worker --> DB
   Worker --> GEO
