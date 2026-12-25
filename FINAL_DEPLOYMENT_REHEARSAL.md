@@ -37,3 +37,7 @@ The public default branch is `phase8-sanitized-review`. Before this documentatio
 The old public `main` branch remains pending the owner's approval for removal. See [FINAL_SECURITY_AUDIT.md](FINAL_SECURITY_AUDIT.md) for the backup and cleanup proposal. No branch was deleted or rewritten.
 
 Use [the repository](https://github.com/Hrathik007/tomato-live), [live API](https://tomato-live-kr.tailf48153.ts.net), [Swagger](https://tomato-live-kr.tailf48153.ts.net/docs) and [tracking demo](https://tomato-live-kr.tailf48153.ts.net/tracking-demo) for submission. The three line summary is in [SUBMISSION.md](SUBMISSION.md). Submission remains with the project owner.
+
+### Root URL correction
+
+The public base URL previously returned HTTP 404 because the API had no root route. A redirect to `/docs` was added and deployed to the API container. The public root returned 307, following the redirect returned 200, and `/ready` returned 200. All five containers were healthy after the restart. The same redirect was checked on the local Compose API.

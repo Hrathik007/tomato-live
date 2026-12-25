@@ -14,7 +14,7 @@ from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -61,6 +61,11 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="Tomato Live API", version="1.0.0", description=(
     "Order lifecycle, capacity-safe dispatch, rider locations and real-time tracking."),
     docs_url="/docs", redoc_url="/redoc", lifespan=lifespan)
+
+
+@app.get("/", include_in_schema=False)
+def root():
+    return RedirectResponse(url="/docs", status_code=307)
 
 
 class RequestAdmission:

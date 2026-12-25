@@ -178,6 +178,8 @@ Deploy the `api` and `dispatch-worker` commands as separate long-running process
 
 ## Azure evaluator deployment
 
+Opening the API base URL redirects to Swagger at `/docs`. The health endpoints remain available at `/live` and `/ready`.
+
 - API base URL `https://tomato-live-kr.tailf48153.ts.net` · [Health](https://tomato-live-kr.tailf48153.ts.net/live) · [Swagger](https://tomato-live-kr.tailf48153.ts.net/docs) · [Tracking demo](https://tomato-live-kr.tailf48153.ts.net/tracking-demo)
 - [Azure deployment and cost controls](AZURE_DEPLOYMENT.md)
 - [GitHub sanitized review branch](https://github.com/Hrathik007/tomato-live/tree/phase8-sanitized-review). This is the repository default branch. The older main branch remains available pending an approved security cleanup.

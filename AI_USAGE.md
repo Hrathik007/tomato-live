@@ -61,3 +61,5 @@ AI assistance reviewed public Git history, compared private configuration in mem
 ## December 25 deployment rehearsal
 
 AI assistance repeated the public smoke and Gemini tool checks, reviewed Azure health and spending settings, and updated the verification documentation. Actual results and limits are in [FINAL_DEPLOYMENT_REHEARSAL.md](FINAL_DEPLOYMENT_REHEARSAL.md).
+
+The API root redirect was added after the user reported a 404 at the base URL. Local and public HTTP checks verified the redirect to Swagger and readiness after deployment.
