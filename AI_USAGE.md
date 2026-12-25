@@ -57,3 +57,7 @@ The subsequent public HTTPS verification returned `llm_tool_call` for all three 
 ## Final audit, December 25, 2026
 
 AI assistance reviewed public Git history, compared private configuration in memory, checked deployment health and prepared the interview materials and assessment checklist. A local database credential found in historical example configuration was rotated and verified through a network connection. The evaluator signing value remains unchanged for compatibility. The public smoke check passed 25 of 25. Three live Gemini requests returned grounded native tool calls for ETA, rider location and delay. See [FINAL_SECURITY_AUDIT.md](FINAL_SECURITY_AUDIT.md) for measurements and limitations.
+
+## December 25 deployment rehearsal
+
+AI assistance repeated the public smoke and Gemini tool checks, reviewed Azure health and spending settings, and updated the verification documentation. Actual results and limits are in [FINAL_DEPLOYMENT_REHEARSAL.md](FINAL_DEPLOYMENT_REHEARSAL.md).

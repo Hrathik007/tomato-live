@@ -36,4 +36,4 @@ The subscription API reported Enabled and spending limit On. The $80 budget has 
 
 Evaluator hooks intentionally issue role tokens without authentication. Rate limiting bounds requests, but does not prevent abuse. Keep the deployment isolated and monitor usage. The public webhook test value provides evaluator compatibility and is unsuitable for production payments. Continued availability through January 31 depends on credit balance, VM health, Tailscale and provider quotas.
 
-The repository was created on December 22, 2026. The published history currently spans three distinct author dates, December 22 to 24. The final audit commit adds December 25. The brief asks for commits across five days. Keep any further work and its dates genuine.
+The repository was created on December 22, 2026. The published history spans four distinct author dates, December 22 to 25. The December 25 rehearsal verified these dates in Asia/Kolkata. The brief asks for commits across five days. Keep any further work and its dates genuine.

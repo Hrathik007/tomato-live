@@ -195,3 +195,5 @@ The earlier local verification is documented in [PERFORMANCE.md](PERFORMANCE.md)
 - [Technical interview questions](INTERVIEW_QA.md)
 - [Assessment checklist](ASSESSMENT_CHECKLIST.md)
 - [Security audit and proposed cleanup](FINAL_SECURITY_AUDIT.md)
+
+- [Final deployment rehearsal](FINAL_DEPLOYMENT_REHEARSAL.md)

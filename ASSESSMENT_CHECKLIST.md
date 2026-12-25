@@ -5,7 +5,7 @@ Source: the original Tomato Live brief supplied with the project. See [EVALUATOR
 | Requirement | Status and evidence |
 | --- | --- |
 | Public repository, README and architecture | Public repository with the sanitized implementation as default. Original branch cleanup remains pending approval. |
-| Live independent service and OpenAPI | Azure VM and Tailscale Funnel. Public /live, /ready, /docs and /tracking-demo returned 200 on December 25. Future availability depends on credits and service uptime. |
+| Live independent service and OpenAPI | Azure VM and Tailscale Funnel. Public /live, /ready, /docs and /tracking-demo returned 200 on December 25 and the final rehearsal repeated the checks. Future availability depends on credits and service uptime. |
 | M1 JWT roles, validation and errors | Actor JWT verification and role and ownership checks in app/auth.py and app/main.py. Pydantic validation and common error handlers. Admin bootstrap is private. |
 | M2 State machine and idempotency | Legal transitions, paid acceptance, cancellation rules and customer scoped request hashes. Public replay and conflicting replay verified. |
 | M3 Rider locations and offline detection | Redis GEO, atomic updates and 60 second freshness cleanup. Integration coverage in tests/test_phase3_locations.py. |
@@ -18,7 +18,7 @@ Source: the original Tomato Live brief supplied with the project. See [EVALUATOR
 | Bonus | Rate limiting and optional surge radius expansion implemented. Two order route batching is not implemented. |
 | Exact evaluator hooks | POST /api/eval/actors uses riders, restaurants, customers, near and rider_capacity and returns the required token groups. GET rider offers and signed payment webhook preserve the required routes. |
 | Documentation | README, architecture, performance, AI usage, deployment guide and evaluator audit present. |
-| Repository timing and commit history | Created December 22, after the brief unlock date. Published commits span December 22 to 24 before the final audit. The brief asks for commits across five days, which is not yet evidenced. |
+| Repository timing and commit history | Created December 22, after the brief unlock date. Published commits span December 22 to 25 in Asia/Kolkata. The brief asks for five genuine dates, which is not yet evidenced. |
 | Submission | Prepare the public repository URL, live API URL and three line summary in SUBMISSION.md. Submission remains with the project owner. |
 
 ## Limits and open items
