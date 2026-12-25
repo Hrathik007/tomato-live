@@ -22,7 +22,7 @@ Source: the original assessment text supplied with this project, section 3 and s
 - The assessment requests secure password hashing for stored passwords. This implementation stores no passwords and provides evaluator-issued JWTs plus an admin bootstrap command. Password registration and login endpoints are not implemented.
 - Structured request correlation logs include request ID, order ID where available, route, status and duration. Dispatch logs include the job ID. Logs omit request bodies and credentials.
 - Redis-backed rate limiting is implemented. Optional surge-aware dispatch expands the radius based on actual demand and available slots. Multi-order route batching and route-aware ETA remain deferred.
-- The evaluator webhook value is configured privately. The sanitized review branch preserves the development sequence with sensitive values removed. The old main branch remains public pending approved cleanup. See [PERFORMANCE.md](PERFORMANCE.md) and [RAILWAY_DEPLOYMENT.md](RAILWAY_DEPLOYMENT.md) for verification and deployment limits.
+- The evaluator webhook value is configured privately. The sanitized review branch preserves the development sequence with sensitive values removed. The old main branch reference was deleted after backup verification. Historical objects remain accessible by SHA. See [PERFORMANCE.md](PERFORMANCE.md) and [RAILWAY_DEPLOYMENT.md](RAILWAY_DEPLOYMENT.md) for verification and deployment limits.
 
 ## Azure public verification
 

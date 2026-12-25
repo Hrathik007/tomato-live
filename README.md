@@ -182,7 +182,7 @@ Opening the API base URL redirects to Swagger at `/docs`. The health endpoints r
 
 - API base URL `https://tomato-live-kr.tailf48153.ts.net` · [Health](https://tomato-live-kr.tailf48153.ts.net/live) · [Swagger](https://tomato-live-kr.tailf48153.ts.net/docs) · [Tracking demo](https://tomato-live-kr.tailf48153.ts.net/tracking-demo)
 - [Azure deployment and cost controls](AZURE_DEPLOYMENT.md)
-- [GitHub sanitized review branch](https://github.com/Hrathik007/tomato-live/tree/phase8-sanitized-review). This is the repository default branch. The older main branch remains available pending an approved security cleanup.
+- [GitHub sanitized review branch](https://github.com/Hrathik007/tomato-live/tree/phase8-sanitized-review). This is the repository default branch. The old main branch was deleted after backup verification. Historical objects can still be accessible by SHA.
 - The isolated evaluator can obtain customer, restaurant and rider JWTs from `POST /api/eval/actors`. Request examples appear above. Admins use the private bootstrap command. Password login is outside the assessment API.
 - The public HTTPS smoke check passed 25/25 checks, including live SSE location and ETA updates. See [HTTP results](work/azure-kr-http.json) and [Gemini results](work/azure-kr-gemini.json).
 - The evaluator hook is enabled for this assessment deployment. It can issue role tokens to anyone who calls it. Disable it after evaluation and keep the deployment's data disposable.

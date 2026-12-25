@@ -2,7 +2,7 @@
 
 ## December 25, 2026
 
-The public default branch is `phase8-sanitized-review`. The old `main` branch remains publicly reachable and contains the assessment webhook signing value and a historical local database credential in example configuration. The evaluator signing value is required by the brief and remains configured privately for compatibility. It is a known test value and must not be reused for real payments.
+The public default branch is `phase8-sanitized-review`. The old `main` branch was deleted with the owner’s approval after the private backup was restored and verified. Its historical commits contained the assessment webhook signing value and a historical local database credential in example configuration. The evaluator signing value is required by the brief and remains configured privately for compatibility. It is a known test value and must not be reused for real payments.
 
 A fresh mirror contained two branches and no tags. GitHub returned zero pull requests and no secret scanning alerts. An additional content scan compared private configuration values and checked common credential patterns. The only deployed value matching public history was the required evaluator signing value on old main. No deployed JWT, database password or Gemini key matched. Pattern scans cannot prove that unknown credentials never existed.
 
@@ -12,15 +12,13 @@ The historical local database password also matched the local project configurat
 
 The private full history bundle passed Git bundle verification and contains the old main tip. The earlier prepublication bundle also verified. The old main has 23 commits. All 23 commits match a sanitized commit by author date and subject. Differences across those mapped snapshots are confined to five historical files: .env.example, README.md, alembic.ini, app/config.py and scripts/simulate.py. The full original Git objects remain in the private backup. Keep the backup private.
 
-## Proposed cleanup for approval
+## Cleanup and remaining exposure
 
-1. Recheck current remote refs, default branch and the private bundle before any change.
-2. Confirm the sanitized branch remains the default and contains the development sequence.
-3. With explicit approval, delete only the old remote main branch. This removes its branch reference. It does not guarantee that GitHub caches, forks or previously cloned objects disappear.
-4. Check for other refs and public access to old objects. If sensitive content remains accessible, follow GitHub's sensitive data removal procedure and request support where necessary. Any history rewrite requires separate approval.
-5. Recheck the default branch, public README and deployed service. Preserve the private backup until recovery is no longer needed.
+The private remote-history bundle was restored into a separate directory and passed `git fsck --full`. Its tip matched the old remote main, and all 23 original commit dates and subjects were present in the sanitized history. The old remote main reference was then deleted. The sanitized branch remains the default.
 
-No remote branch deletion or history rewrite was performed during this audit.
+A fresh mirror after deletion contained one branch and no tags. Its Git objects passed fsck and the configured secret scan found zero findings across 233 blobs and 37 commits. An unauthenticated GitHub API request for the old commit SHA still returned HTTP 200. Removing the branch does not remove cached objects, forks or existing clones. The historical local database password was rotated earlier. The required evaluator webhook value is a public test value and remains in use for assessment compatibility.
+
+No force push or rewrite of the sanitized history was performed. GitHub's sensitive data removal guidance explains the limits of removing references and when support can assist. Keep the private backup secure.
 
 ## Live verification
 

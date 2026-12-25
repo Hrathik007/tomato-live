@@ -34,7 +34,7 @@ The subscription budget was USD 80 with alerts at USD 50, 65, 75 and 80. The usa
 
 The public default branch is `phase8-sanitized-review`. Before this documentation commit, the published branch had 35 commits across four distinct author dates in Asia/Kolkata, December 22 through 25. The committer dates also span those four days. Five genuine development dates are not yet evidenced. No timestamps were changed to satisfy the requirement.
 
-The old public `main` branch remains pending the owner's approval for removal. See [FINAL_SECURITY_AUDIT.md](FINAL_SECURITY_AUDIT.md) for the backup and cleanup proposal. No branch was deleted or rewritten.
+At the time of this rehearsal the old public `main` branch was pending approval for removal. The subsequent backup verification, branch deletion and remaining exposure are recorded in [FINAL_SECURITY_AUDIT.md](FINAL_SECURITY_AUDIT.md).
 
 Use [the repository](https://github.com/Hrathik007/tomato-live), [live API](https://tomato-live-kr.tailf48153.ts.net), [Swagger](https://tomato-live-kr.tailf48153.ts.net/docs) and [tracking demo](https://tomato-live-kr.tailf48153.ts.net/tracking-demo) for submission. The three line summary is in [SUBMISSION.md](SUBMISSION.md). Submission remains with the project owner.
 

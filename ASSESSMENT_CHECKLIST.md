@@ -4,7 +4,7 @@ Source: the original Tomato Live brief supplied with the project. See [EVALUATOR
 
 | Requirement | Status and evidence |
 | --- | --- |
-| Public repository, README and architecture | Public repository with the sanitized implementation as default. Original branch cleanup remains pending approval. |
+| Public repository, README and architecture | Public repository with the sanitized implementation as default. The old branch reference was deleted after backup verification. |
 | Live independent service and OpenAPI | Azure VM and Tailscale Funnel. Public /live, /ready, /docs and /tracking-demo returned 200 on December 25 and the final rehearsal repeated the checks. Future availability depends on credits and service uptime. |
 | M1 JWT roles, validation and errors | Actor JWT verification and role and ownership checks in app/auth.py and app/main.py. Pydantic validation and common error handlers. Admin bootstrap is private. |
 | M2 State machine and idempotency | Legal transitions, paid acceptance, cancellation rules and customer scoped request hashes. Public replay and conflicting replay verified. |
@@ -25,4 +25,4 @@ Source: the original Tomato Live brief supplied with the project. See [EVALUATOR
 
 The brief calls for secure hashing of stored passwords. This project stores no passwords and does not implement password login. The original required API contract does not specify a password login route. Evaluator actors supply JWTs.
 
-The old main branch still exposes historical material until approved cleanup. See [FINAL_SECURITY_AUDIT.md](FINAL_SECURITY_AUDIT.md). The remaining Azure credit balance was not independently confirmed. Budget alerts are delayed and do not stop resources.
+The old main branch reference was deleted, but historical objects remain accessible by SHA. See [FINAL_SECURITY_AUDIT.md](FINAL_SECURITY_AUDIT.md). The remaining Azure credit balance was not independently confirmed. Budget alerts are delayed and do not stop resources.

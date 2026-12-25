@@ -40,7 +40,7 @@ The local `gemini-3.5-flash-lite` endpoint selected `get_order_eta`, `get_rider_
 
 ## Phase 8 security and deployment
 
-The original evaluator signing value was present in historical Git blobs. It matched the value supplied in the assessment. The exact value is retained privately for evaluator compatibility. The sanitized review branch removed it and historical local database credentials from that branch. The old main branch remains public pending approved cleanup. A private full-history bundle is stored outside the repository. The eight original commit messages and dates were preserved and commit IDs changed.
+The original evaluator signing value was present in historical Git blobs. It matched the value supplied in the assessment. The exact value is retained privately for evaluator compatibility. The sanitized review branch removed it and historical local database credentials from that branch. The old main branch reference was deleted after backup verification. Historical objects remain accessible by SHA. A private full-history bundle is stored outside the repository. The eight original commit messages and dates were preserved and commit IDs changed.
 
 The audit scans reachable blobs, commit and tag contents, historical environment filenames, and optionally the publishable working tree. It compares locally configured and privately supplied credentials without printing their values. Pattern checks cannot identify every possible unknown secret. No push or deployment has been performed.
 
