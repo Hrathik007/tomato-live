@@ -23,3 +23,7 @@ The evaluator hook can issue role tokens and is intended for the isolated assess
 ## Public verification — December 25, 2026
 
 Codex ran the deployed HTTP smoke test and native Gemini checks. The smoke test passed 25 checks with zero failures. All three support requests selected the expected native tool and returned grounded results. Azure reported the VM running and the spending limit on. The remaining credit balance could not be independently confirmed. See the [deployment verification record](docs/deployment/AZURE_DEPLOYMENT.md).
+
+## Final verification — 2026-12-26 11:03 IST
+
+Codex ran the public evaluator smoke test and Gemini tool checks. The smoke test passed 25/25. All three support requests returned grounded native tool calls. Azure and private operational checks confirmed VM and container health, Tailscale connectivity and spending protection. The remaining credit balance was unverified. See the [deployment verification record](docs/deployment/AZURE_DEPLOYMENT.md).

@@ -96,3 +96,9 @@ The public HTTPS smoke test passed 25 checks with zero failures. It covered heal
 Three additional support requests returned grounded llm_tool_call responses. Observed endpoint latencies were 1,433.3 ms for get_order_eta, 1,202.6 ms for get_rider_location and 1,869.1 ms for classify_delay_reason. These are individual observations.
 
 Azure reported the Korea Central VM running with provisioning succeeded and the subscription enabled. The subscription policy reported spending limit On. The USD 80 budget reported current spend of approximately USD 42.66 for its current budget period. This is not a remaining-credit balance. The remaining student-credit balance was not independently verified. Budget notifications do not stop resources.
+
+## Final verification — 2026-12-26 11:03 IST
+
+Public /live, /ready, /docs and /tracking-demo returned HTTP 200. The evaluator smoke test passed 25 checks with zero failures, including signed payment replay, dispatch, delivery and SSE events. Gemini returned grounded llm_tool_call responses for ETA, location and delay classification in 1,249.0 ms, 1,208.9 ms and 1,362.6 ms respectively. The delay request also selected the ETA tool.
+
+Azure reported the subscription enabled, spending limit On and VM running with provisioning succeeded. All five containers were healthy with unless-stopped restart policies. Tailscale reported Running and Funnel was configured. The USD 80 budget reported approximately USD 42.66 current period spend, with alerts at USD 50, 65, 75 and 80. Remaining student credits could not be independently verified. Budget spend does not establish the credit balance.
